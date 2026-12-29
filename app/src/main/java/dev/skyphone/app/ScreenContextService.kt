@@ -24,6 +24,10 @@ class ScreenContextService : AccessibilityService() {
         fun connected(): Boolean = instance.get() != null
 
         fun snapshot(): String? = instance.get()?.readScreen()
+
+        fun snapshotOtherApp(ownPackage: String): String? = instance.get()?.readScreen()?.takeUnless {
+            it.lineSequence().firstOrNull()?.removePrefix("App: ") == ownPackage
+        }
     }
 
     private fun readScreen(): String? {
