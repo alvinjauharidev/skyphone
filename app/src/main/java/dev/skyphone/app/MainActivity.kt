@@ -74,7 +74,9 @@ private fun SkyPhoneChat() {
     var actionPreview by remember { mutableStateOf("") }
     var actionStatus by remember { mutableStateOf("") }
     var clickTargets by remember { mutableStateOf(emptyList<ScreenContextService.ClickTarget>()) }
+    var clickFromCache by remember { mutableStateOf(false) }
     var pendingClick by remember { mutableStateOf<ScreenContextService.ClickTarget?>(null) }
+    var pendingClickFromCache by remember { mutableStateOf(false) }
     var editableTargets by remember { mutableStateOf(emptyList<ScreenContextService.EditableTarget>()) }
     var editableFromCache by remember { mutableStateOf(false) }
     var pendingEdit by remember { mutableStateOf<ScreenContextService.EditableTarget?>(null) }
@@ -251,23 +253,29 @@ private fun SkyPhoneChat() {
             }
             if (actionStatus.isNotBlank()) Text(actionStatus, style = MaterialTheme.typography.bodySmall)
             Button(onClick = {
-                clickTargets = ScreenContextService.clickableTargets(context.packageName)
-                val targetPackage = ScreenContextService.currentTargetPackage(context.packageName)
+                val inspection = ScreenContextService.inspectClickableTargets(context.packageName)
+                clickFromCache = inspection?.fromCache == true
+                clickTargets = inspection?.targets.orEmpty()
                 actionStatus = when {
-                    targetPackage == null -> "No target app window found. Open the target app, then return to SkyPhone."
-                    clickTargets.isEmpty() -> "No labeled clickable controls in $targetPackage"
-                    else -> "Review $targetPackage targets; selecting one only opens preview"
+                    inspection == null -> "No recent target app controls yet. Open the target app, then return to SkyPhone."
+                    clickTargets.isEmpty() -> "No labeled clickable controls in ${inspection.packageName}"
+                    inspection.fromCache -> "Last-seen controls from ${inspection.packageName}. Select one, then Show overlay panel to bring that app back."
+                    else -> "Review ${inspection.packageName} targets; selecting one only opens overlay preview"
                 }
             }) { Text("Inspect clickable controls") }
             clickTargets.forEach { target ->
                 Button(onClick = {
                     pendingClick = target
+                    pendingClickFromCache = clickFromCache
                     actionPreview = "Tap '${target.label}' in ${target.packageName}"
                     actionStatus = ""
                 }) { Text("Select: ${target.label} (${target.bounds})") }
             }
             pendingClick?.let { target ->
                 Text("Confirm tap: '${target.label}' in ${target.packageName} at ${target.bounds}")
+                if (pendingClickFromCache) {
+                    Text("Last-seen control from ${target.packageName}. Show overlay panel moves SkyPhone to the background so the target app is visible; Confirm only succeeds if the same control is still there.")
+                }
                 Button(onClick = {
                     val shown = showOverlayPanel(
                         "Tap '${target.label}' in ${target.packageName} at ${target.bounds}",
@@ -282,14 +290,18 @@ private fun SkyPhoneChat() {
                         actionStatus = "Could not show overlay panel; Accessibility service may be off."
                     }
                 }) { Text("Show overlay panel") }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = {
-                        val clicked = ScreenContextService.clickTarget(context.packageName, target.fingerprint)
-                        actionStatus = if (clicked) "Tap performed" else "Target changed or click failed; no action performed"
-                        pendingClick = null
-                        clickTargets = emptyList()
-                        actionPreview = ""
-                    }) { Text("Confirm tap") }
+                if (!pendingClickFromCache) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = {
+                            val clicked = ScreenContextService.clickTarget(context.packageName, target.fingerprint)
+                            actionStatus = if (clicked) "Tap performed" else "Target changed or click failed; no action performed"
+                            pendingClick = null
+                            clickTargets = emptyList()
+                            actionPreview = ""
+                        }) { Text("Confirm tap") }
+                        Button(onClick = { pendingClick = null; actionPreview = ""; actionStatus = "Tap cancelled" }) { Text("Cancel") }
+                    }
+                } else {
                     Button(onClick = { pendingClick = null; actionPreview = ""; actionStatus = "Tap cancelled" }) { Text("Cancel") }
                 }
             }

@@ -5,9 +5,9 @@
 - Gate 1 chat/providers: lulus baseline; Gemini, OpenRouter, OpenAI-compatible, model selection, encrypted keys, streaming/cancel.
 - Gate 2 history: lulus; local bounded chat history.
 - Gate 3 voice: lulus baseline; Android STT/TTS, explicit controls.
-- Gate 4 screen context + phone actions: sebagian; on-demand context, open-app preview/confirm (device-verified manually on Samsung), click target preview/confirm, editable target cache (verified manually in Samsung Notes). New minimal Accessibility overlay panel (preview + Confirm + Cancel) added but not yet manually verified on device. Back paused.
+- Gate 4 screen context + phone actions: sebagian; on-demand context, open-app preview/confirm (device-verified manually on Samsung), click target preview/confirm, cached clickable/editable targets (editable cache verified manually in Samsung Notes). "Inspect clickable controls" now uses the same live-or-last-seen cache pattern, so Show overlay panel stays reachable when SkyPhone is foreground. Overlay panel (preview + Confirm + Cancel) added but not yet manually verified on device. Back paused.
 - Gate 5 background/OEM: belum mulai.
-- Next exact: manually verify overlay panel on a non-destructive target: select a clickable control in target app, press Show overlay panel, confirm target app remains visible and panel sits at bottom with preview/Confirm/Cancel; test Cancel first, then Confirm only on safe control. After overlay works, enable confirmed text entry through overlay on dummy notes field (currently still requires target visible/active).
+- Next exact: manually verify cached clickable inspection + overlay panel on a non-destructive target. Open a safe app (e.g. Settings) so its controls are seen, return to SkyPhone, press Inspect clickable controls; list should show last-seen controls from that package. Select one, then Show overlay panel; SkyPhone moves to background, target app becomes visible, and a small bottom panel appears with preview/Confirm/Cancel. Test Cancel first, then Confirm only on a safe control. After overlay works, verify text entry through overlay on a dummy notes field.
 
 ## Core files
 - `app/src/main/java/dev/skyphone/app/MainActivity.kt` — Compose chat, voice, screen-context attachment, manual phone-action UI.
@@ -41,8 +41,8 @@
 
 ## Unresolved
 - Open app for Samsung Notes is manually verified in the UI (Notes opens normally); Notes package is `com.samsung.android.app.notes`.
-- Editable-field inspection caches editable targets from Accessibility events while another app is foreground. When SkyPhone is foreground and the target window is unavailable, the UI shows last-seen fields as cache-only; Confirm text entry is disabled in cache-only mode.
-- `ScreenContextService` now has a minimal `TYPE_ACCESSIBILITY_OVERLAY` panel (bottom, non-focusable) with action preview + Confirm/Cancel. It is launched from SkyPhone via `showActionPanel` after selecting a tap/click or non-cached text target; SkyPhone moves to background so target app stays visible. Confirm runs existing click/set-text action and shows result; Cancel/Close removes overlay. Not device-verified yet.
+- Editable-field and clickable-control inspection both cache targets from Accessibility events while another app is foreground. When SkyPhone is foreground and the target window is unavailable, the UI shows last-seen items as cache. For editable fields, Confirm text entry remains hidden in cache mode; for clickable controls, Show overlay panel is available and relies on Confirm running against the live target once SkyPhone moves to background.
+- `ScreenContextService` now has a minimal `TYPE_ACCESSIBILITY_OVERLAY` panel (bottom, non-focusable) with action preview + Confirm/Cancel. It is launched from SkyPhone via `showActionPanel` after selecting a click or non-cached text target; SkyPhone moves to background so target app stays visible. Confirm runs the existing click/set-text action against the live window and checks fingerprint, so a changed screen fails safely; Cancel/Close removes overlay. Not device-verified yet.
 - Accessibility service was observed disabled after some reinstalls/force-stops; re-enable in settings or via adb before device tests.
 - Back action paused after launcher was selected instead of intended target; keep paused.
 - `imgdebug/` is untracked local test material; do not add without request.
