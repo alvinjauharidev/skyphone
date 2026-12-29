@@ -1,6 +1,7 @@
 package dev.skyphone.app
 
 import android.os.Bundle
+import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
@@ -22,8 +23,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -34,8 +40,11 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun SkyPhoneChat() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val messages = remember { mutableStateListOf<String>() }
     var input by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
@@ -44,6 +53,9 @@ private fun SkyPhoneChat() {
         ) {
             Text("SkyPhone", style = MaterialTheme.typography.headlineMedium)
             Text("AI assistant · phone control off", style = MaterialTheme.typography.bodyMedium)
+            Button(onClick = { context.startActivity(Intent(context, ProviderSettingsActivity::class.java)) }) {
+                Text("Provider settings")
+            }
             LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(messages) { message -> Text(message, modifier = Modifier.fillMaxWidth().padding(8.dp)) }
             }
@@ -53,14 +65,22 @@ private fun SkyPhoneChat() {
                     onValueChange = { input = it },
                     modifier = Modifier.weight(1f),
                     label = { Text("Message") },
-                    enabled = true,
+                    enabled = !busy,
                 )
                 Button(onClick = {
-                    input.trim().takeIf(String::isNotEmpty)?.let {
-                        messages += "You: $it"
+                    input.trim().takeIf(String::isNotEmpty)?.let { prompt ->
+                        messages += "You: $prompt"
                         input = ""
+                        busy = true
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching { AssistantClient(SecureProviderStore(context.applicationContext)).answer(prompt) }
+                            }
+                            messages += result.fold({ "SkyPhone: $it" }, { "SkyPhone error: ${it.message ?: "Request failed"}" })
+                            busy = false
+                        }
                     }
-                }) { Text("Send") }
+                }, enabled = !busy) { Text(if (busy) "Working…" else "Send") }
             }
         }
     }
