@@ -5,9 +5,9 @@
 - Gate 1 chat/providers: lulus baseline; Gemini, OpenRouter, OpenAI-compatible, model selection, encrypted keys, streaming/cancel.
 - Gate 2 history: lulus; local bounded chat history.
 - Gate 3 voice: lulus baseline; Android STT/TTS, explicit controls.
-- Gate 4 screen context + phone actions: sebagian; on-demand context, open-app preview/confirm, accessibility tap preview/confirm. Input text needs device verification; Back paused.
+- Gate 4 screen context + phone actions: sebagian; on-demand context, open-app preview/confirm (device-verified manually on Samsung), accessibility tap preview/confirm. Input text blocked by window visibility; Back paused.
 - Gate 5 background/OEM: belum mulai.
-- Next exact: user enables SkyPhone Accessibility service, opens Samsung Notes then SkyPhone, tests Inspect editable fields (should show package and `EditText` field), then confirms text set on dummy note if flow is safe. If target still missing, instrument window selection; do not enable broad text entry.
+- Next exact: agree on small fix for editable-field inspection. Current full-screen SkyPhone hides target app window, so target nodes are unavailable while SkyPhone is foreground; options are cache editable targets during target-app Accessibility events or use an Accessibility overlay control panel. Do not enable text entry until target detection and confirmation are safe.
 
 ## Core files
 - `app/src/main/java/dev/skyphone/app/MainActivity.kt` — Compose chat, voice, screen-context attachment, manual phone-action UI.
@@ -40,8 +40,10 @@
 - Remote: `https://github.com/alvinjauharidev/skyphone.git`, branch `main`.
 
 ## Unresolved
-- Accessibility service is currently disabled on the Samsung device (`accessibility_enabled=0`); device verification of new target-window selection and editable field detection is pending user re-enable/test.
-- Added package-visibility query for launcher apps; Notes package itself was verified launchable via ADB and its editor is a real `android.widget.EditText` node via `uiautomator dump`. SkyPhone launch/editable detection still needs re-test after reinstall.
+- Open app for Samsung Notes is manually verified in the UI (Notes opens normally); Notes package is `com.samsung.android.app.notes`.
+- Editable-field inspection still says `No target app window found` when SkyPhone is foreground. Root cause confirmed from Android behavior: `getWindows()` returns only visible/interactive windows, and full-screen SkyPhone hides Notes. ADB `uiautomator dump` while Notes was foreground showed its editor is an `android.widget.EditText`, so Notes itself exposes an editable node.
+- Possible next designs: cache editable targets while target app is foreground, or overlay a compact control panel using an Accessibility overlay. Need user confirmation before implementing.
+- Accessibility service was observed disabled after some reinstalls/force-stops; re-enable in settings or via adb before device tests.
 - Back action paused after launcher was selected instead of intended target; keep paused.
 - `imgdebug/` is untracked local test material; do not add without request.
 

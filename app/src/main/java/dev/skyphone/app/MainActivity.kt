@@ -215,7 +215,7 @@ private fun SkyPhoneChat() {
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { appPackageInput = "com.android.settings" }) { Text("Settings package") }
-                Button(onClick = { appPackageInput = "com.sec.android.app.notes" }) { Text("Samsung Notes package") }
+                Button(onClick = { appPackageInput = "com.samsung.android.app.notes" }) { Text("Samsung Notes package") }
             }
             Button(onClick = {
                 val packageName = appPackageInput.trim()
