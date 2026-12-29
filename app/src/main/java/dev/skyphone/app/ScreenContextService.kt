@@ -12,8 +12,13 @@ import java.util.concurrent.atomic.AtomicReference
 class ScreenContextService : AccessibilityService() {
     @Volatile private var lastOtherAppSnapshot: String? = null
     @Volatile private var lastOtherAppSnapshotAt = 0L
+    @Volatile private var lastOtherPackage: String? = null
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val eventPackage = event?.packageName?.toString().orEmpty()
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && isTargetablePackage(eventPackage)) {
+            lastOtherPackage = eventPackage
+        }
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
             event?.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
         ) {
@@ -44,7 +49,12 @@ class ScreenContextService : AccessibilityService() {
         super.onDestroy()
     }
 
+    private fun isTargetablePackage(packageName: String): Boolean =
+        packageName.isNotBlank() && packageName != this.packageName && packageName != SYSTEM_UI_PACKAGE &&
+            runCatching { packageManager.getLaunchIntentForPackage(packageName) != null }.getOrDefault(false)
+
     companion object {
+        private const val SYSTEM_UI_PACKAGE = "com.android.systemui"
         private val instance = AtomicReference<ScreenContextService?>()
 
         fun connected(): Boolean = instance.get() != null
@@ -63,6 +73,11 @@ class ScreenContextService : AccessibilityService() {
 
         fun editableTargets(ownPackage: String): List<EditableTarget> = instance.get()?.readEditableTargets(ownPackage).orEmpty()
 
+        fun currentTargetPackage(ownPackage: String): String? = instance.get()?.let { service ->
+            val root = service.activeOtherRoot(ownPackage) ?: return@let null
+            try { root.packageName?.toString() } finally { root.recycle() }
+        }
+
         fun setTargetText(ownPackage: String, fingerprint: String, value: String): Boolean =
             instance.get()?.performSetText(ownPackage, fingerprint, value) ?: false
 
@@ -73,11 +88,27 @@ class ScreenContextService : AccessibilityService() {
 
     private fun activeOtherRoot(ownPackage: String): AccessibilityNodeInfo? {
         val allWindows = windows
-        val target = allWindows.firstOrNull { it.isActive && it.root?.packageName?.toString() != ownPackage }
-            ?: allWindows.firstOrNull { it.isFocused && it.root?.packageName?.toString() != ownPackage }
-            ?: allWindows.firstOrNull { it.root?.packageName?.toString() != ownPackage }
-            ?: return null
-        return target.root
+        val preferred = lastOtherPackage?.takeIf { it != ownPackage && it != SYSTEM_UI_PACKAGE }
+
+        if (preferred != null) {
+            for (window in allWindows) {
+                val root = window.root ?: continue
+                val packageName = root.packageName?.toString().orEmpty()
+                if (window.type == AccessibilityWindowInfo.TYPE_APPLICATION && packageName == preferred) return root
+                root.recycle()
+            }
+        }
+
+        for (window in allWindows) {
+            if (!window.isActive && !window.isFocused) continue
+            val root = window.root ?: continue
+            val packageName = root.packageName?.toString().orEmpty()
+            if (window.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
+                packageName.isNotBlank() && packageName != ownPackage && packageName != SYSTEM_UI_PACKAGE
+            ) return root
+            root.recycle()
+        }
+        return null
     }
 
     private fun readClickableTargets(ownPackage: String): List<ClickTarget> {

@@ -5,9 +5,9 @@
 - Gate 1 chat/providers: lulus baseline; Gemini, OpenRouter, OpenAI-compatible, model selection, encrypted keys, streaming/cancel.
 - Gate 2 history: lulus; local bounded chat history.
 - Gate 3 voice: lulus baseline; Android STT/TTS, explicit controls.
-- Gate 4 screen context + phone actions: sebagian; on-demand context, open-app preview/confirm, accessibility tap preview/confirm. Input text unverified; Back paused.
+- Gate 4 screen context + phone actions: sebagian; on-demand context, open-app preview/confirm, accessibility tap preview/confirm. Input text needs device verification; Back paused.
 - Gate 5 background/OEM: belum mulai.
-- Next exact: fix/validate editable-field target inspection. Current inspector likely reads wrong window while SkyPhone foreground; do not enable text entry broadly. First inspect current target-window selection and agree on smallest safe test, then implement only after user confirms.
+- Next exact: user enables SkyPhone Accessibility service, opens Samsung Notes then SkyPhone, tests Inspect editable fields (should show package and `EditText` field), then confirms text set on dummy note if flow is safe. If target still missing, instrument window selection; do not enable broad text entry.
 
 ## Core files
 - `app/src/main/java/dev/skyphone/app/MainActivity.kt` — Compose chat, voice, screen-context attachment, manual phone-action UI.
@@ -34,13 +34,15 @@
 - API keys encrypted with Android Keystore through `SecureProviderStore`; provider config in app preferences. Chat history local via `ChatHistoryStore`; no Room/database dependency.
 - Phone actions are manual; confirmation defaults ALWAYS. No AI-triggered action, auto tap, or auto text.
 - Screen context is user-triggered/previewed; never send without Send. Password nodes hidden/excluded.
+- Manifest declares package-visibility query for `MAIN`/`LAUNCHER` and speech/TTS services so `getLaunchIntentForPackage()` can find installed apps such as Samsung Notes.
+- Target-window inspection prefers the last launchable app package observed via `TYPE_WINDOW_STATE_CHANGED`; excludes own package and System UI, and only uses `TYPE_APPLICATION` windows.
 - Shizuku, MCP, wake-word/background listening, arbitrary shell, editor/IDE runtime remain out of scope.
 - Remote: `https://github.com/alvinjauharidev/skyphone.git`, branch `main`.
 
 ## Unresolved
-- Editable field inspection reports no non-password editable fields across tested apps. Suspect `activeOtherRoot()` chooses a non-target window when SkyPhone is foreground; validate window behavior before changing text entry.
+- Accessibility service is currently disabled on the Samsung device (`accessibility_enabled=0`); device verification of new target-window selection and editable field detection is pending user re-enable/test.
+- Added package-visibility query for launcher apps; Notes package itself was verified launchable via ADB and its editor is a real `android.widget.EditText` node via `uiautomator dump`. SkyPhone launch/editable detection still needs re-test after reinstall.
 - Back action paused after launcher was selected instead of intended target; keep paused.
-- Samsung Notes package is `com.samsung.android.app.notes` and launches by ADB, but app did not expose editor as editable node.
 - `imgdebug/` is untracked local test material; do not add without request.
 
 ## Work rules

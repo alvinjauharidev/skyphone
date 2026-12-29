@@ -244,7 +244,12 @@ private fun SkyPhoneChat() {
             if (actionStatus.isNotBlank()) Text(actionStatus, style = MaterialTheme.typography.bodySmall)
             Button(onClick = {
                 clickTargets = ScreenContextService.clickableTargets(context.packageName)
-                actionStatus = if (clickTargets.isEmpty()) "No labeled clickable controls found on current app screen" else "Review target list; selecting an item only opens confirmation preview"
+                val targetPackage = ScreenContextService.currentTargetPackage(context.packageName)
+                actionStatus = when {
+                    targetPackage == null -> "No target app window found. Open the target app, then return to SkyPhone."
+                    clickTargets.isEmpty() -> "No labeled clickable controls in $targetPackage"
+                    else -> "Review $targetPackage targets; selecting one only opens preview"
+                }
             }) { Text("Inspect clickable controls") }
             clickTargets.forEach { target ->
                 Button(onClick = {
@@ -268,7 +273,12 @@ private fun SkyPhoneChat() {
             }
             Button(onClick = {
                 editableTargets = ScreenContextService.editableTargets(context.packageName).filterNot { it.password }
-                actionStatus = if (editableTargets.isEmpty()) "No non-password editable fields detected" else "Select a field; text will only be set after confirmation"
+                val targetPackage = ScreenContextService.currentTargetPackage(context.packageName)
+                actionStatus = when {
+                    targetPackage == null -> "No target app window found. Open the target app, then return to SkyPhone."
+                    editableTargets.isEmpty() -> "No non-password editable fields in $targetPackage"
+                    else -> "Select a field in $targetPackage; text will only be set after confirmation"
+                }
             }) { Text("Inspect editable fields") }
             editableTargets.forEach { target ->
                 Button(onClick = {
