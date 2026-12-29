@@ -8,6 +8,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -58,13 +59,20 @@ private fun SkyPhoneChat() {
     var activeJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var listening by remember { mutableStateOf(false) }
     var voiceError by remember { mutableStateOf("") }
+    var ttsReady by remember { mutableStateOf(false) }
+    var ttsLanguageAvailable by remember { mutableStateOf(false) }
     val recognizer = remember {
         if (SpeechRecognizer.isRecognitionAvailable(context)) SpeechRecognizer.createSpeechRecognizer(context) else null
     }
     val tts = remember {
         lateinit var engine: TextToSpeech
         engine = TextToSpeech(context) { status ->
-            if (status == TextToSpeech.SUCCESS) engine.setLanguage(java.util.Locale.forLanguageTag("id-ID"))
+            if (status == TextToSpeech.SUCCESS) {
+                ttsLanguageAvailable = engine.setLanguage(java.util.Locale.forLanguageTag("id-ID")) >= TextToSpeech.LANG_AVAILABLE
+                ttsReady = true
+            } else {
+                voiceError = "Android text-to-speech engine unavailable"
+            }
         }
         engine
     }
@@ -75,11 +83,12 @@ private fun SkyPhoneChat() {
             override fun onRmsChanged(rmsdB: Float) = Unit
             override fun onBufferReceived(buffer: ByteArray?) = Unit
             override fun onEndOfSpeech() { listening = false }
-            override fun onError(error: Int) { listening = false; voiceError = "Speech error: $error" }
-            override fun onResults(results: Bundle?) {
-                listening = false
-                input = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-            }
+                override fun onError(error: Int) { listening = false; voiceError = "Speech error: $error" }
+                override fun onResults(results: Bundle?) {
+                    listening = false
+                    input = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                    if (input.isBlank()) voiceError = "No speech recognized. Try again or type your message."
+                }
             override fun onPartialResults(partialResults: Bundle?) {
                 input = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
             }
@@ -91,8 +100,21 @@ private fun SkyPhoneChat() {
             tts.shutdown()
         }
     }
+    DisposableEffect(tts) {
+        tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) = Unit
+            override fun onDone(utteranceId: String?) = Unit
+            @Deprecated("Deprecated by Android")
+            override fun onError(utteranceId: String?) = Unit
+            override fun onError(utteranceId: String?, errorCode: Int) { voiceError = "Speech playback failed ($errorCode)" }
+        })
+        onDispose { tts.setOnUtteranceProgressListener(null) }
+    }
     val requestMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) startListening(context, recognizer) else voiceError = "Microphone permission denied"
+        if (granted) {
+            if (recognizer == null) voiceError = "No Android speech recognition service is available"
+            else startListening(context, recognizer)
+        } else voiceError = "Microphone permission denied. You can still type a message."
     }
     LaunchedEffect(Unit) { messages.addAll(history.load()) }
 
@@ -158,14 +180,21 @@ private fun SkyPhoneChat() {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
                     voiceError = ""
-                    if (listening) recognizer?.stopListening()
+                    if (recognizer == null) voiceError = "No Android speech recognition service is available"
+                    else if (listening) recognizer.stopListening()
                     else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startListening(context, recognizer)
                     else requestMic.launch(Manifest.permission.RECORD_AUDIO)
-                }) { Text(if (listening) "Stop listening" else "Talk") }
+                }, enabled = recognizer != null) { Text(if (listening) "Stop listening" else "Talk") }
                 Button(onClick = {
                     val last = messages.lastOrNull { it.role == "assistant" }?.text.orEmpty()
-                    if (last.isNotBlank()) tts.speak(last, TextToSpeech.QUEUE_FLUSH, null, "skyphone-answer")
-                }) { Text("Speak") }
+                    voiceError = when {
+                        !ttsReady -> "Android text-to-speech engine is still loading"
+                        !ttsLanguageAvailable -> "Indonesian voice is unavailable. Choose/install an Indonesian TTS voice in Android settings."
+                        last.isBlank() -> "No assistant reply to read yet"
+                        tts.speak(last, TextToSpeech.QUEUE_FLUSH, null, "skyphone-answer") == TextToSpeech.ERROR -> "Could not start speech playback"
+                        else -> ""
+                    }
+                }, enabled = ttsReady) { Text("Speak") }
             }
         }
     }
