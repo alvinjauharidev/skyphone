@@ -5,10 +5,10 @@ import android.content.Intent
 import android.Manifest
 import android.content.pm.PackageManager
 import android.provider.Settings
-import android.accessibilityservice.AccessibilityServiceInfo
-import android.view.accessibility.AccessibilityManager
 import android.os.Handler
 import android.os.Looper
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.view.accessibility.AccessibilityManager
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -238,43 +238,17 @@ private fun SkyPhoneChat() {
             }
             if (actionStatus.isNotBlank()) Text(actionStatus, style = MaterialTheme.typography.bodySmall)
             Button(onClick = {
-                actionStatus = "SkyPhone hidden; inspecting target screen"
-                (context as? ComponentActivity)?.moveTaskToBack(true)
-                Handler(Looper.getMainLooper()).postDelayed({
-                    val target = ScreenContextService.inspectTarget(context.packageName)
-                    context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
-                    if (target == null) {
-                        actionStatus = "Could not inspect another app. Open a readable, non-sensitive screen first."
-                        actionPreview = ""
-                        askBack = false
-                    } else {
-                        backTarget = target
-                        actionPreview = "Press Android Back in ${target.packageName}\nScreen fingerprint: ${target.fingerprint}\nVisible text stays hidden in this preview."
-                        actionStatus = "Target captured. Confirm only if target screen stays unchanged."
-                        askBack = true
-                    }
-                }, 700L)
+                actionStatus = "Back preview disabled: target window cannot be reliably identified on this device."
+                actionPreview = ""
+                askBack = false
             }) { Text("Preview Back") }
             if (askBack) {
                 Text("Confirm only if package and visible text match current target screen. Screen will be checked again before Back.")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = {
-                        val expected = backTarget
                         askBack = false
-                        actionStatus = "SkyPhone hidden; rechecking target screen"
-                        (context as? ComponentActivity)?.moveTaskToBack(true)
-                        Handler(Looper.getMainLooper()).postDelayed({
-                            val current = ScreenContextService.inspectTarget(context.packageName)
-                            val valid = expected != null && current != null &&
-                                expected.packageName == current.packageName && expected.fingerprint == current.fingerprint
-                            if (!valid) {
-                                context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
-                                actionStatus = "Screen changed; Back cancelled. Preview again on the target screen."
-                                actionPreview = ""
-                            } else {
-                                actionStatus = if (ScreenContextService.pressBack()) "Back action performed on ${current.packageName}" else "Back failed; check Accessibility service"
-                            }
-                        }, 700L)
+                        actionStatus = "Back cancelled: target validation is unavailable."
+                        actionPreview = ""
                     }) { Text("Confirm Back") }
                     Button(onClick = { askBack = false; backTarget = null; actionPreview = ""; actionStatus = "Action cancelled" }) { Text("Cancel") }
                 }
