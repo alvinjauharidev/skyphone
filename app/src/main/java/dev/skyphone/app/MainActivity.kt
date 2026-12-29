@@ -5,8 +5,6 @@ import android.content.Intent
 import android.Manifest
 import android.content.pm.PackageManager
 import android.provider.Settings
-import android.os.Handler
-import android.os.Looper
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.view.accessibility.AccessibilityManager
 import android.speech.RecognitionListener
@@ -265,12 +263,13 @@ private fun SkyPhoneChat() {
                         val enabled = manager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
                             .any { it.resolveInfo.serviceInfo.name == ScreenContextService::class.java.name }
                         if (enabled) {
-                            Handler(Looper.getMainLooper()).postDelayed({
-                                val captured = ScreenContextService.snapshotOtherApp(context.packageName).orEmpty()
-                                screenContext = captured
-                                screenContextStatus = if (captured.isBlank()) "No readable other-app content available" else "Review preview, then Send to include this snapshot"
-                            }, 250L)
-                            (context as? ComponentActivity)?.moveTaskToBack(true)
+                            val captured = ScreenContextService.snapshotOtherApp(context.packageName).orEmpty()
+                            screenContext = captured
+                            screenContextStatus = if (captured.isBlank()) {
+                                "No recent other-app snapshot. Open target app first, then return to SkyPhone."
+                            } else {
+                                "Review preview, then Send to include this snapshot"
+                            }
                         } else screenContextStatus = "Enable SkyPhone screen context in Accessibility settings first"
                     },
                     enabled = !busy,

@@ -9,11 +9,21 @@ import java.util.concurrent.atomic.AtomicReference
 
 class ScreenContextService : AccessibilityService() {
     @Volatile private var lastWindowChangeAt = 0L
+    @Volatile private var lastOtherAppSnapshot: String? = null
+    @Volatile private var lastOtherAppSnapshotAt = 0L
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
             event?.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
-        ) lastWindowChangeAt = System.currentTimeMillis()
+        ) {
+            lastWindowChangeAt = System.currentTimeMillis()
+            val ownPackage = packageName
+            val snapshot = readScreen()?.takeUnless { it.lineSequence().firstOrNull()?.removePrefix("App: ") == ownPackage }
+            if (!snapshot.isNullOrBlank()) {
+                lastOtherAppSnapshot = snapshot
+                lastOtherAppSnapshotAt = System.currentTimeMillis()
+            }
+        }
     }
 
     override fun onInterrupt() = Unit
@@ -34,8 +44,9 @@ class ScreenContextService : AccessibilityService() {
 
         fun snapshot(): String? = instance.get()?.readScreen()
 
-        fun snapshotOtherApp(ownPackage: String): String? = instance.get()?.readScreen()?.takeUnless {
-            it.lineSequence().firstOrNull()?.removePrefix("App: ") == ownPackage
+        fun snapshotOtherApp(ownPackage: String): String? = instance.get()?.let { service ->
+            service.lastOtherAppSnapshot?.takeIf { service.lastOtherAppSnapshotAt > 0L }
+                ?.takeUnless { it.lineSequence().firstOrNull()?.removePrefix("App: ") == ownPackage }
         }
 
         fun pressBack(): Boolean = instance.get()?.performGlobalAction(GLOBAL_ACTION_BACK) ?: false
