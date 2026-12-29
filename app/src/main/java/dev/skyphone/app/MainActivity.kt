@@ -2,7 +2,15 @@ package dev.skyphone.app
 
 import android.os.Bundle
 import android.content.Intent
+import android.Manifest
+import android.content.pm.PackageManager
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -26,6 +34,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -46,6 +56,44 @@ private fun SkyPhoneChat() {
     var input by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var activeJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var listening by remember { mutableStateOf(false) }
+    var voiceError by remember { mutableStateOf("") }
+    val recognizer = remember {
+        if (SpeechRecognizer.isRecognitionAvailable(context)) SpeechRecognizer.createSpeechRecognizer(context) else null
+    }
+    val tts = remember {
+        lateinit var engine: TextToSpeech
+        engine = TextToSpeech(context) { status ->
+            if (status == TextToSpeech.SUCCESS) engine.setLanguage(java.util.Locale.forLanguageTag("id-ID"))
+        }
+        engine
+    }
+    DisposableEffect(recognizer, tts) {
+        recognizer?.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) { listening = true }
+            override fun onBeginningOfSpeech() = Unit
+            override fun onRmsChanged(rmsdB: Float) = Unit
+            override fun onBufferReceived(buffer: ByteArray?) = Unit
+            override fun onEndOfSpeech() { listening = false }
+            override fun onError(error: Int) { listening = false; voiceError = "Speech error: $error" }
+            override fun onResults(results: Bundle?) {
+                listening = false
+                input = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+            }
+            override fun onPartialResults(partialResults: Bundle?) {
+                input = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+            }
+            override fun onEvent(eventType: Int, params: Bundle?) = Unit
+        })
+        onDispose {
+            recognizer?.destroy()
+            tts.stop()
+            tts.shutdown()
+        }
+    }
+    val requestMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startListening(context, recognizer) else voiceError = "Microphone permission denied"
+    }
     LaunchedEffect(Unit) { messages.addAll(history.load()) }
 
     fun persist() = history.save(messages)
@@ -68,6 +116,7 @@ private fun SkyPhoneChat() {
                     )
                 }
             }
+            if (voiceError.isNotBlank()) Text(voiceError, color = MaterialTheme.colorScheme.error)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = input,
@@ -106,6 +155,27 @@ private fun SkyPhoneChat() {
                 }, enabled = !busy) { Text(if (busy) "Working…" else "Send") }
                 if (busy) Button(onClick = { activeJob?.cancel(); busy = false }) { Text("Stop") }
             }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = {
+                    voiceError = ""
+                    if (listening) recognizer?.stopListening()
+                    else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startListening(context, recognizer)
+                    else requestMic.launch(Manifest.permission.RECORD_AUDIO)
+                }) { Text(if (listening) "Stop listening" else "Talk") }
+                Button(onClick = {
+                    val last = messages.lastOrNull { it.role == "assistant" }?.text.orEmpty()
+                    if (last.isNotBlank()) tts.speak(last, TextToSpeech.QUEUE_FLUSH, null, "skyphone-answer")
+                }) { Text("Speak") }
+            }
         }
     }
+}
+
+private fun startListening(context: android.content.Context, recognizer: SpeechRecognizer?) {
+    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "id-ID")
+        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+    }
+    recognizer?.startListening(intent)
 }
