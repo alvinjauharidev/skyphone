@@ -248,10 +248,10 @@ private fun SkyPhoneChat() {
                     pendingClick = target
                     actionPreview = "Tap '${target.label}' in ${target.packageName}"
                     actionStatus = ""
-                }) { Text("Select: ${target.label}") }
+                }) { Text("Select: ${target.label} (${target.bounds})") }
             }
             pendingClick?.let { target ->
-                Text("Confirm tap: '${target.label}' in ${target.packageName}")
+                Text("Confirm tap: '${target.label}' in ${target.packageName} at ${target.bounds}")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = {
                         val clicked = ScreenContextService.clickTarget(context.packageName, target.fingerprint)

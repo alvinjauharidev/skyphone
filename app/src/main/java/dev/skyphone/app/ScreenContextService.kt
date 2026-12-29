@@ -3,6 +3,7 @@ package dev.skyphone.app
 import android.accessibilityservice.AccessibilityService
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityEvent
+import android.graphics.Rect
 import android.view.accessibility.AccessibilityWindowInfo
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicReference
@@ -61,7 +62,7 @@ class ScreenContextService : AccessibilityService() {
 
     }
 
-    data class ClickTarget(val packageName: String, val fingerprint: String, val label: String)
+    data class ClickTarget(val packageName: String, val fingerprint: String, val label: String, val bounds: String)
 
     private fun activeOtherRoot(ownPackage: String): AccessibilityNodeInfo? {
         val allWindows = windows
@@ -80,7 +81,9 @@ class ScreenContextService : AccessibilityService() {
             if (depth > 20 || targets.size >= 60) return
             val label = node.text?.toString().orEmpty().ifBlank { node.contentDescription?.toString().orEmpty() }
             if (node.isVisibleToUser && node.isClickable && label.isNotBlank() && !node.isPassword) {
-                targets += ClickTarget(packageName, fingerprint(packageName, label), label.take(100))
+                val bounds = Rect().also(node::getBoundsInScreen)
+                targets += ClickTarget(packageName, fingerprint(packageName, label, bounds), label.take(100),
+                    "${bounds.left},${bounds.top}–${bounds.right},${bounds.bottom}")
             }
             for (i in 0 until node.childCount) node.getChild(i)?.let { child ->
                 visit(child, depth + 1)
@@ -98,8 +101,9 @@ class ScreenContextService : AccessibilityService() {
         fun visit(node: AccessibilityNodeInfo, depth: Int) {
             if (clicked || depth > 20) return
             val label = node.text?.toString().orEmpty().ifBlank { node.contentDescription?.toString().orEmpty() }
+            val bounds = Rect().also(node::getBoundsInScreen)
             if (node.isVisibleToUser && node.isClickable && label.isNotBlank() && !node.isPassword &&
-                fingerprint(packageName, label) == fingerprint
+                fingerprint(packageName, label, bounds) == fingerprint
             ) clicked = node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
             if (!clicked) for (i in 0 until node.childCount) node.getChild(i)?.let { child ->
                 visit(child, depth + 1)
@@ -110,8 +114,8 @@ class ScreenContextService : AccessibilityService() {
         return clicked
     }
 
-    private fun fingerprint(packageName: String, label: String): String =
-        MessageDigest.getInstance("SHA-256").digest("$packageName|$label".toByteArray())
+    private fun fingerprint(packageName: String, label: String, bounds: Rect): String =
+        MessageDigest.getInstance("SHA-256").digest("$packageName|$label|${bounds.left},${bounds.top},${bounds.right},${bounds.bottom}".toByteArray())
             .take(12).joinToString("") { "%02x".format(it) }
 
     private fun readScreen(): String? {
