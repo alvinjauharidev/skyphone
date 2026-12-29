@@ -60,3 +60,11 @@ adb logcat -d -s SkyPhoneAccess
 3. Hapus logging verbose atau turunkan ke log minimum setelah bug selesai.
 4. Perbarui `HANDOVER.md`.
 5. Build, install, tes manual, commit, lalu push ke `main`.
+
+## PR Gate 4 tambahan untuk besok
+
+- **Input text:** validasi end-to-end pada Samsung Notes dummy. Buka field editable, kembali ke SkyPhone, pilih field, isi teks uji, tekan `Show overlay panel`, lalu tekan `Confirm` dari overlay. Pastikan teks benar-benar berubah. Jangan aktifkan password/sensitive field.
+- **AI tool-calling:** belum dibuat. Rancang jalur aman agar AI hanya mengusulkan action terstruktur, lalu pengguna tetap melihat preview dan menekan Confirm. Jangan beri AI eksekusi langsung tanpa konfirmasi.
+- **Back action:** masih paused. Investigasi target window dan behavior saat app berpindah background; aktifkan hanya setelah tes manual aman.
+- **Background stability / Gate 5:** belum dikerjakan. Cek service restart, cache target, overlay cleanup, reinstall/force-stop, dan kembali ke target app.
+- Setelah setiap PR lulus: update `HANDOVER.md`, build/install, tes manual Samsung, commit, push `main`.
