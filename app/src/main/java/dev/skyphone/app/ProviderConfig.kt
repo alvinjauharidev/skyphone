@@ -12,3 +12,5 @@ data class ProviderConfig(
     val baseUrl: String = "",
     val hasApiKey: Boolean = false,
 )
+
+data class AvailableModel(val id: String, val name: String)

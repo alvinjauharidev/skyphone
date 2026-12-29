@@ -6,6 +6,49 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 class AssistantClient(private val store: SecureProviderStore) {
+    fun listModels(kind: ProviderKind, baseUrl: String, apiKey: String): List<AvailableModel> {
+        require(apiKey.isNotBlank()) { "Enter an API key first" }
+        val endpoint = when (kind) {
+            ProviderKind.GEMINI -> "https://generativelanguage.googleapis.com/v1beta/models?key=$apiKey"
+            ProviderKind.OPENROUTER -> "https://openrouter.ai/api/v1/models"
+            ProviderKind.OPENAI_COMPATIBLE -> {
+                val base = baseUrl.trimEnd('/')
+                require(base.startsWith("https://") || base.startsWith("http://")) { "Base URL must start with http:// or https://" }
+                "$base/models"
+            }
+        }
+        val connection = URL(endpoint).openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "GET"
+            connection.connectTimeout = 20_000
+            connection.readTimeout = 30_000
+            if (kind != ProviderKind.GEMINI) connection.setRequestProperty("Authorization", "Bearer $apiKey")
+            val status = connection.responseCode
+            val body = (if (status in 200..299) connection.inputStream else connection.errorStream)
+                ?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (status !in 200..299) error("Model list failed (HTTP $status)")
+            val root = JSONObject(body)
+            val items = if (kind == ProviderKind.GEMINI) root.optJSONArray("models") else root.optJSONArray("data")
+            requireNotNull(items) { "Provider returned no model list" }
+            return (0 until items.length()).mapNotNull { index ->
+                val item = items.optJSONObject(index) ?: return@mapNotNull null
+                val id = when (kind) {
+                    ProviderKind.GEMINI -> item.optString("name").removePrefix("models/")
+                    else -> item.optString("id")
+                }
+                if (id.isBlank()) return@mapNotNull null
+                val supported = if (kind == ProviderKind.GEMINI) {
+                    val methods = item.optJSONArray("supportedGenerationMethods")
+                    methods != null && (0 until methods.length()).any { methods.optString(it) == "generateContent" }
+                } else true
+                if (!supported) return@mapNotNull null
+                AvailableModel(id, item.optString("displayName").ifBlank { item.optString("name").ifBlank { id } })
+            }.distinctBy(AvailableModel::id).sortedBy(AvailableModel::name)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     fun answer(prompt: String): String {
         val config = store.load()
         val key = store.apiKey()?.takeIf(String::isNotBlank)

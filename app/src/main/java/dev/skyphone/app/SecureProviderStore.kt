@@ -13,13 +13,12 @@ class SecureProviderStore(context: Context) {
     private val keyAlias = "skyphone-provider-key"
 
     fun save(config: ProviderConfig, apiKey: String) {
-        val encrypted = encrypt(apiKey)
-        prefs.edit()
+        val editor = prefs.edit()
             .putString("provider", config.kind.name)
             .putString("model", config.model)
             .putString("base_url", config.baseUrl)
-            .putString("api_key", encrypted)
-            .apply()
+        if (apiKey.isNotBlank()) editor.putString("api_key", encrypt(apiKey))
+        editor.apply()
     }
 
     fun load(): ProviderConfig = ProviderConfig(
