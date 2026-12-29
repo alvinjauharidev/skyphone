@@ -76,6 +76,7 @@ private fun SkyPhoneChat() {
     var actionPreview by remember { mutableStateOf("") }
     var actionStatus by remember { mutableStateOf("") }
     var askToOpen by remember { mutableStateOf(false) }
+    var askBack by remember { mutableStateOf(false) }
     val phonePolicy = remember { PhoneActionPolicy(context.applicationContext) }
     val recognizer = remember {
         if (SpeechRecognizer.isRecognitionAvailable(context)) SpeechRecognizer.createSpeechRecognizer(context) else null
@@ -235,6 +236,25 @@ private fun SkyPhoneChat() {
                 }
             }
             if (actionStatus.isNotBlank()) Text(actionStatus, style = MaterialTheme.typography.bodySmall)
+            Button(onClick = {
+                actionPreview = "Press Android Back in the app behind SkyPhone"
+                actionStatus = ""
+                askBack = true
+            }) { Text("Preview Back") }
+            if (askBack) {
+                Text("Back will dismiss the current screen in the app revealed when SkyPhone goes to background.")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = {
+                        askBack = false
+                        actionStatus = "Returning to previous app; Back will run shortly"
+                        (context as? ComponentActivity)?.moveTaskToBack(true)
+                        Handler(Looper.getMainLooper()).postDelayed({
+                            actionStatus = if (ScreenContextService.pressBack()) "Back action performed" else "Back failed; check Accessibility service"
+                        }, 700L)
+                    }) { Text("Confirm Back") }
+                    Button(onClick = { askBack = false; actionPreview = ""; actionStatus = "Action cancelled" }) { Text("Cancel") }
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
                     voiceError = ""

@@ -28,6 +28,8 @@ class ScreenContextService : AccessibilityService() {
         fun snapshotOtherApp(ownPackage: String): String? = instance.get()?.readScreen()?.takeUnless {
             it.lineSequence().firstOrNull()?.removePrefix("App: ") == ownPackage
         }
+
+        fun pressBack(): Boolean = instance.get()?.performGlobalAction(GLOBAL_ACTION_BACK) ?: false
     }
 
     private fun readScreen(): String? {
