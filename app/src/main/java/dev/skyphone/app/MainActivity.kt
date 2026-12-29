@@ -4,6 +4,9 @@ import android.os.Bundle
 import android.content.Intent
 import android.Manifest
 import android.content.pm.PackageManager
+import android.provider.Settings
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.view.accessibility.AccessibilityManager
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -61,6 +64,8 @@ private fun SkyPhoneChat() {
     var voiceError by remember { mutableStateOf("") }
     var ttsReady by remember { mutableStateOf(false) }
     var ttsLanguageAvailable by remember { mutableStateOf(false) }
+    var screenContext by remember { mutableStateOf("") }
+    var screenContextStatus by remember { mutableStateOf("Screen context off") }
     val recognizer = remember {
         if (SpeechRecognizer.isRecognitionAvailable(context)) SpeechRecognizer.createSpeechRecognizer(context) else null
     }
@@ -129,6 +134,24 @@ private fun SkyPhoneChat() {
             Text("AI assistant · phone control off", style = MaterialTheme.typography.bodyMedium)
             Button(onClick = { context.startActivity(Intent(context, ProviderSettingsActivity::class.java)) }) {
                 Text("Provider settings")
+            }
+            Button(onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) {
+                Text("Enable screen context in Accessibility settings")
+            }
+            Button(onClick = {
+                val manager = context.getSystemService(AccessibilityManager::class.java)
+                val enabled = manager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+                    .any { it.resolveInfo.serviceInfo.name == ScreenContextService::class.java.name }
+                if (enabled) {
+                    screenContext = ScreenContextService.snapshot().orEmpty()
+                    screenContextStatus = if (screenContext.isBlank()) "No readable screen content" else "Snapshot captured locally; not sent to provider"
+                } else {
+                    screenContextStatus = "Enable SkyPhone screen context in Accessibility settings first"
+                }
+            }) { Text("Capture screen context") }
+            if (screenContextStatus.isNotBlank()) Text(screenContextStatus, style = MaterialTheme.typography.bodySmall)
+            if (screenContext.isNotBlank()) {
+                Text(screenContext, modifier = Modifier.fillMaxWidth().padding(8.dp), style = MaterialTheme.typography.bodySmall)
             }
             LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(messages) { message ->
