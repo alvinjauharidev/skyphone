@@ -138,21 +138,6 @@ private fun SkyPhoneChat() {
             Button(onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) {
                 Text("Enable screen context in Accessibility settings")
             }
-            Button(onClick = {
-                val manager = context.getSystemService(AccessibilityManager::class.java)
-                val enabled = manager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
-                    .any { it.resolveInfo.serviceInfo.name == ScreenContextService::class.java.name }
-                if (enabled) {
-                    screenContext = ScreenContextService.snapshot().orEmpty()
-                    screenContextStatus = if (screenContext.isBlank()) "No readable screen content" else "Snapshot captured locally; not sent to provider"
-                } else {
-                    screenContextStatus = "Enable SkyPhone screen context in Accessibility settings first"
-                }
-            }) { Text("Capture screen context") }
-            if (screenContextStatus.isNotBlank()) Text(screenContextStatus, style = MaterialTheme.typography.bodySmall)
-            if (screenContext.isNotBlank()) {
-                Text(screenContext, modifier = Modifier.fillMaxWidth().padding(8.dp), style = MaterialTheme.typography.bodySmall)
-            }
             LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(messages) { message ->
                     Text(
@@ -172,16 +157,20 @@ private fun SkyPhoneChat() {
                 )
                 Button(onClick = {
                     input.trim().takeIf(String::isNotEmpty)?.let { prompt ->
-                        messages += ChatMessage(role = "user", text = prompt)
-                        persist()
-                        input = ""
-                        busy = true
+                            val screen = screenContext
+                            val content = if (screen.isBlank()) prompt else "$prompt\n\n[Screen context supplied by user]\n$screen"
+                            messages += ChatMessage(role = "user", text = content)
+                            persist()
+                            input = ""
+                            screenContext = ""
+                            screenContextStatus = "Screen context sent with this message"
+                            busy = true
                         activeJob = scope.launch {
                             val answerIndex = messages.size
                             messages += ChatMessage(role = "assistant", text = "")
                             persist()
                             val result = runCatching {
-                                AssistantClient(SecureProviderStore(context.applicationContext)).answer(prompt) { chunk ->
+                                AssistantClient(SecureProviderStore(context.applicationContext)).answer(content) { chunk ->
                                     messages[answerIndex] = messages[answerIndex].copy(text = messages[answerIndex].text + chunk)
                                     persist()
                                 }
@@ -218,6 +207,24 @@ private fun SkyPhoneChat() {
                         else -> ""
                     }
                 }, enabled = ttsReady) { Text("Speak") }
+            }
+            Button(
+                onClick = {
+                    val manager = context.getSystemService(AccessibilityManager::class.java)
+                    val enabled = manager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+                        .any { it.resolveInfo.serviceInfo.name == ScreenContextService::class.java.name }
+                    if (enabled) {
+                        screenContext = ScreenContextService.snapshot().orEmpty()
+                        screenContextStatus = if (screenContext.isBlank()) "No readable screen content" else "Review preview, then Send to include this snapshot"
+                    } else screenContextStatus = "Enable SkyPhone screen context in Accessibility settings first"
+                },
+            ) { Text(if (screenContext.isBlank()) "Attach screen context" else "Refresh screen context") }
+            if (screenContextStatus.isNotBlank()) Text(screenContextStatus, style = MaterialTheme.typography.bodySmall)
+            if (screenContext.isNotBlank()) {
+                Text(screenContext, modifier = Modifier.fillMaxWidth().padding(8.dp), style = MaterialTheme.typography.bodySmall)
+                Button(onClick = { screenContext = ""; screenContextStatus = "Screen context removed from draft" }) {
+                    Text("Remove screen context")
+                }
             }
         }
     }
