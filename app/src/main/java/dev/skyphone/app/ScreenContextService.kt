@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityEvent
 import android.graphics.Rect
+import android.os.Bundle
 import android.view.accessibility.AccessibilityWindowInfo
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicReference
@@ -60,9 +61,15 @@ class ScreenContextService : AccessibilityService() {
         fun clickTarget(ownPackage: String, fingerprint: String): Boolean =
             instance.get()?.performTargetClick(ownPackage, fingerprint) ?: false
 
+        fun editableTargets(ownPackage: String): List<EditableTarget> = instance.get()?.readEditableTargets(ownPackage).orEmpty()
+
+        fun setTargetText(ownPackage: String, fingerprint: String, value: String): Boolean =
+            instance.get()?.performSetText(ownPackage, fingerprint, value) ?: false
+
     }
 
     data class ClickTarget(val packageName: String, val fingerprint: String, val label: String, val bounds: String)
+    data class EditableTarget(val packageName: String, val fingerprint: String, val label: String, val bounds: String, val password: Boolean)
 
     private fun activeOtherRoot(ownPackage: String): AccessibilityNodeInfo? {
         val allWindows = windows
@@ -112,6 +119,44 @@ class ScreenContextService : AccessibilityService() {
         }
         try { visit(root, 0) } finally { root.recycle() }
         return clicked
+    }
+
+    private fun readEditableTargets(ownPackage: String): List<EditableTarget> {
+        val root = activeOtherRoot(ownPackage) ?: return emptyList()
+        val packageName = root.packageName?.toString().orEmpty()
+        val targets = mutableListOf<EditableTarget>()
+        fun visit(node: AccessibilityNodeInfo, depth: Int) {
+            if (depth > 20 || targets.size >= 30) return
+            if (node.isVisibleToUser && node.isEditable) {
+                val label = node.hintText?.toString().orEmpty().ifBlank { node.text?.toString().orEmpty() }.ifBlank { "Editable field" }
+                val bounds = Rect().also(node::getBoundsInScreen)
+                targets += EditableTarget(packageName, fingerprint(packageName, label, bounds), label.take(100),
+                    "${bounds.left},${bounds.top}–${bounds.right},${bounds.bottom}", node.isPassword)
+            }
+            for (i in 0 until node.childCount) node.getChild(i)?.let { child -> visit(child, depth + 1); child.recycle() }
+        }
+        try { visit(root, 0) } finally { root.recycle() }
+        return targets.distinctBy { it.fingerprint }
+    }
+
+    private fun performSetText(ownPackage: String, fingerprint: String, value: String): Boolean {
+        val root = activeOtherRoot(ownPackage) ?: return false
+        val packageName = root.packageName?.toString().orEmpty()
+        var changed = false
+        fun visit(node: AccessibilityNodeInfo, depth: Int) {
+            if (changed || depth > 20) return
+            if (node.isVisibleToUser && node.isEditable && !node.isPassword) {
+                val label = node.hintText?.toString().orEmpty().ifBlank { node.text?.toString().orEmpty() }.ifBlank { "Editable field" }
+                val bounds = Rect().also(node::getBoundsInScreen)
+                if (fingerprint(packageName, label, bounds) == fingerprint) {
+                    val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value) }
+                    changed = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                }
+            }
+            if (!changed) for (i in 0 until node.childCount) node.getChild(i)?.let { child -> visit(child, depth + 1); child.recycle() }
+        }
+        try { visit(root, 0) } finally { root.recycle() }
+        return changed
     }
 
     private fun fingerprint(packageName: String, label: String, bounds: Rect): String =

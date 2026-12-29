@@ -75,6 +75,9 @@ private fun SkyPhoneChat() {
     var actionStatus by remember { mutableStateOf("") }
     var clickTargets by remember { mutableStateOf(emptyList<ScreenContextService.ClickTarget>()) }
     var pendingClick by remember { mutableStateOf<ScreenContextService.ClickTarget?>(null) }
+    var editableTargets by remember { mutableStateOf(emptyList<ScreenContextService.EditableTarget>()) }
+    var pendingEdit by remember { mutableStateOf<ScreenContextService.EditableTarget?>(null) }
+    var textToSet by remember { mutableStateOf("SKYPHONE-TEST") }
     var askToOpen by remember { mutableStateOf(false) }
     val phonePolicy = remember { PhoneActionPolicy(context.applicationContext) }
     val recognizer = remember {
@@ -261,6 +264,31 @@ private fun SkyPhoneChat() {
                         actionPreview = ""
                     }) { Text("Confirm tap") }
                     Button(onClick = { pendingClick = null; actionPreview = ""; actionStatus = "Tap cancelled" }) { Text("Cancel") }
+                }
+            }
+            Button(onClick = {
+                editableTargets = ScreenContextService.editableTargets(context.packageName).filterNot { it.password }
+                actionStatus = if (editableTargets.isEmpty()) "No non-password editable fields detected" else "Select a field; text will only be set after confirmation"
+            }) { Text("Inspect editable fields") }
+            editableTargets.forEach { target ->
+                Button(onClick = {
+                    pendingEdit = target
+                    actionPreview = "Set text in ${target.packageName} field '${target.label}' at ${target.bounds}"
+                    actionStatus = ""
+                }) { Text("Select field: ${target.label} (${target.bounds})") }
+            }
+            pendingEdit?.let { target ->
+                OutlinedTextField(value = textToSet, onValueChange = { textToSet = it }, label = { Text("Text to enter (test only)") })
+                Text("Confirm will replace field contents. Password fields are excluded; do not use for messages or sensitive data.")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = {
+                        val changed = ScreenContextService.setTargetText(context.packageName, target.fingerprint, textToSet)
+                        actionStatus = if (changed) "Text set" else "Field changed or action failed; no text set"
+                        pendingEdit = null
+                        editableTargets = emptyList()
+                        actionPreview = ""
+                    }, enabled = textToSet.isNotEmpty()) { Text("Confirm set text") }
+                    Button(onClick = { pendingEdit = null; actionPreview = ""; actionStatus = "Text entry cancelled" }) { Text("Cancel") }
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
