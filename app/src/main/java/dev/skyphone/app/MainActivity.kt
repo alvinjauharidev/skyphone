@@ -76,8 +76,6 @@ private fun SkyPhoneChat() {
     var actionPreview by remember { mutableStateOf("") }
     var actionStatus by remember { mutableStateOf("") }
     var askToOpen by remember { mutableStateOf(false) }
-    var askBack by remember { mutableStateOf(false) }
-    var backTarget by remember { mutableStateOf<ScreenContextService.ScreenState?>(null) }
     val phonePolicy = remember { PhoneActionPolicy(context.applicationContext) }
     val recognizer = remember {
         if (SpeechRecognizer.isRecognitionAvailable(context)) SpeechRecognizer.createSpeechRecognizer(context) else null
@@ -237,22 +235,7 @@ private fun SkyPhoneChat() {
                 }
             }
             if (actionStatus.isNotBlank()) Text(actionStatus, style = MaterialTheme.typography.bodySmall)
-            Button(onClick = {
-                actionStatus = "Back preview disabled: target window cannot be reliably identified on this device."
-                actionPreview = ""
-                askBack = false
-            }) { Text("Preview Back") }
-            if (askBack) {
-                Text("Confirm only if package and visible text match current target screen. Screen will be checked again before Back.")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = {
-                        askBack = false
-                        actionStatus = "Back cancelled: target validation is unavailable."
-                        actionPreview = ""
-                    }) { Text("Confirm Back") }
-                    Button(onClick = { askBack = false; backTarget = null; actionPreview = ""; actionStatus = "Action cancelled" }) { Text("Cancel") }
-                }
-            }
+            Text("Back control paused: Android does not expose a reliable target while SkyPhone is foreground.", style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
                     voiceError = ""
