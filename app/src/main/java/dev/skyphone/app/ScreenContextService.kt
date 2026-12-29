@@ -3,12 +3,10 @@ package dev.skyphone.app
 import android.accessibilityservice.AccessibilityService
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityEvent
-import android.view.accessibility.AccessibilityWindowInfo
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicReference
 
 class ScreenContextService : AccessibilityService() {
-    @Volatile private var lastWindowChangeAt = 0L
     @Volatile private var lastOtherAppSnapshot: String? = null
     @Volatile private var lastOtherAppSnapshotAt = 0L
 
@@ -16,12 +14,18 @@ class ScreenContextService : AccessibilityService() {
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
             event?.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
         ) {
-            lastWindowChangeAt = System.currentTimeMillis()
-            val ownPackage = packageName
-            val snapshot = readScreen()?.takeUnless { it.lineSequence().firstOrNull()?.removePrefix("App: ") == ownPackage }
-            if (!snapshot.isNullOrBlank()) {
-                lastOtherAppSnapshot = snapshot
-                lastOtherAppSnapshotAt = System.currentTimeMillis()
+            event.source?.let { source ->
+                val otherApp = source.packageName?.toString()
+                source.recycle()
+                if (!otherApp.isNullOrBlank() && otherApp != packageName) {
+                    val snapshot = readScreen()?.takeUnless {
+                        it.lineSequence().firstOrNull()?.removePrefix("App: ") == packageName
+                    }
+                    if (!snapshot.isNullOrBlank()) {
+                        lastOtherAppSnapshot = snapshot
+                        lastOtherAppSnapshotAt = System.currentTimeMillis()
+                    }
+                }
             }
         }
     }
@@ -49,46 +53,6 @@ class ScreenContextService : AccessibilityService() {
                 ?.takeUnless { it.lineSequence().firstOrNull()?.removePrefix("App: ") == ownPackage }
         }
 
-        fun pressBack(): Boolean = instance.get()?.performGlobalAction(GLOBAL_ACTION_BACK) ?: false
-
-        fun inspectTarget(ownPackage: String): ScreenState? = instance.get()?.readState(ownPackage)
-    }
-
-    data class ScreenState(val packageName: String, val fingerprint: String, val summary: String)
-
-    private fun readState(ownPackage: String): ScreenState? {
-        val window = windows.firstOrNull { it.isActive && it.root?.packageName?.toString() != ownPackage }
-            ?: windows.firstOrNull { it.isFocused && it.root?.packageName?.toString() != ownPackage }
-            ?: windows.firstOrNull { it.root?.packageName?.toString() != ownPackage }
-            ?: return null
-        val root = window.root ?: return null
-        try {
-            val packageName = root.packageName?.toString().orEmpty()
-            if (packageName.isBlank() || packageName == ownPackage) return null
-            val summary = StringBuilder()
-            var count = 0
-            fun visit(node: AccessibilityNodeInfo, depth: Int) {
-                if (depth > 20 || count >= 120) return
-                count++
-                if (node.isVisibleToUser) {
-                    val value = if (node.isPassword) "[password]" else
-                        node.text?.toString().orEmpty().ifBlank { node.contentDescription?.toString().orEmpty() }
-                    if (value.isNotBlank()) summary.append(value.trim().replace(Regex("\\s+"), " ").take(100)).append('|')
-                }
-                for (i in 0 until node.childCount) node.getChild(i)?.let { child ->
-                    visit(child, depth + 1)
-                    child.recycle()
-                }
-            }
-            visit(root, 0)
-            val content = summary.toString()
-            if (content.isBlank()) return null
-            val digest = MessageDigest.getInstance("SHA-256").digest("$packageName|$content".toByteArray())
-                .take(12).joinToString("") { "%02x".format(it) }
-            return ScreenState(packageName, digest, content.take(500))
-        } finally {
-            root.recycle()
-        }
     }
 
     private fun readScreen(): String? {

@@ -233,7 +233,6 @@ private fun SkyPhoneChat() {
                 }
             }
             if (actionStatus.isNotBlank()) Text(actionStatus, style = MaterialTheme.typography.bodySmall)
-            Text("Back control paused: Android does not expose a reliable target while SkyPhone is foreground.", style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
                     voiceError = ""
