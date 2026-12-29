@@ -13,7 +13,7 @@ Private Android APK for an AI voice assistant with user-controlled phone context
 
 Phone control stays off until the user enables it. Screen context is captured for a user-requested task, not continuously uploaded. Sensitive screens require user hand-off. Shizuku and MCP are out of MVP.
 
-This repository starts with architecture notes only. No Android SDK/Gradle installation was detected in the workspace, so buildable app scaffolding is deferred until toolchain availability is confirmed.
+The repository includes a minimal Compose shell and Gradle wrapper. A local build still needs JDK 17 and Android SDK platform 36; neither is available in the current environment.
 
 ## Initial module boundaries
 
