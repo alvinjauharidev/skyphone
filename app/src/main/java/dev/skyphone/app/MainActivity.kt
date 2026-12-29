@@ -72,6 +72,11 @@ private fun SkyPhoneChat() {
     var ttsLanguageAvailable by remember { mutableStateOf(false) }
     var screenContext by remember { mutableStateOf("") }
     var screenContextStatus by remember { mutableStateOf("Screen context off") }
+    var appPackageInput by remember { mutableStateOf("") }
+    var actionPreview by remember { mutableStateOf("") }
+    var actionStatus by remember { mutableStateOf("") }
+    var askToOpen by remember { mutableStateOf(false) }
+    val phonePolicy = remember { PhoneActionPolicy(context.applicationContext) }
     val recognizer = remember {
         if (SpeechRecognizer.isRecognitionAvailable(context)) SpeechRecognizer.createSpeechRecognizer(context) else null
     }
@@ -141,6 +146,9 @@ private fun SkyPhoneChat() {
             Button(onClick = { context.startActivity(Intent(context, ProviderSettingsActivity::class.java)) }) {
                 Text("Provider settings")
             }
+            Button(onClick = { context.startActivity(Intent(context, PhoneControlSettingsActivity::class.java)) }) {
+                Text("Phone control settings")
+            }
             Button(onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) {
                 Text("Enable screen context in Accessibility settings")
             }
@@ -195,6 +203,38 @@ private fun SkyPhoneChat() {
                 }, enabled = !busy) { Text(if (busy) "Working…" else "Send") }
                 if (busy) Button(onClick = { activeJob?.cancel(); busy = false }) { Text("Stop") }
             }
+            OutlinedTextField(
+                value = appPackageInput,
+                onValueChange = { appPackageInput = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("App package to open") },
+                singleLine = true,
+            )
+            Button(onClick = {
+                val packageName = appPackageInput.trim()
+                if (packageName.isBlank()) actionStatus = "Enter an app package first"
+                else {
+                    actionPreview = "Open app: $packageName"
+                    askToOpen = phonePolicy.mode() == ConfirmationMode.ALWAYS
+                    if (!askToOpen) {
+                        actionStatus = phonePolicy.openApp(context, packageName).fold({ "App opened" }, { it.message ?: "Could not open app" })
+                    }
+                }
+            }) { Text("Preview open app") }
+            if (actionPreview.isNotBlank()) {
+                Text("Action preview: $actionPreview")
+                if (askToOpen) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = {
+                            askToOpen = false
+                            actionStatus = phonePolicy.openApp(context, appPackageInput.trim())
+                                .fold({ "App opened" }, { it.message ?: "Could not open app" })
+                        }) { Text("Confirm") }
+                        Button(onClick = { askToOpen = false; actionPreview = ""; actionStatus = "Action cancelled" }) { Text("Cancel") }
+                    }
+                }
+            }
+            if (actionStatus.isNotBlank()) Text(actionStatus, style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
                     voiceError = ""

@@ -14,3 +14,8 @@ data class ProviderConfig(
 )
 
 data class AvailableModel(val id: String, val name: String)
+
+enum class ConfirmationMode(val label: String) {
+    ALWAYS("Always ask before opening an app"),
+    NEVER("Open apps without asking"),
+}
