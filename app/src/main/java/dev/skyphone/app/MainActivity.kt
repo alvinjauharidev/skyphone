@@ -151,7 +151,7 @@ private fun SkyPhoneChat() {
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(20.dp),
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("SkyPhone", style = MaterialTheme.typography.headlineMedium)
@@ -165,8 +165,8 @@ private fun SkyPhoneChat() {
             Button(onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) {
                 Text("Enable screen context in Accessibility settings")
             }
-            LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(messages) { message ->
+            Column(modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                messages.forEach { message ->
                     Text(
                         (if (message.role == "user") "You: " else "SkyPhone: ") + message.text,
                         modifier = Modifier.fillMaxWidth().padding(8.dp),
@@ -379,7 +379,7 @@ private fun SkyPhoneChat() {
                 }, enabled = ttsReady) { Text("Speak") }
             }
             Column(
-                modifier = Modifier.fillMaxWidth().weight(0.8f).verticalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Button(
