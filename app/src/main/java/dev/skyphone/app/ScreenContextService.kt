@@ -3,6 +3,7 @@ package dev.skyphone.app
 import android.accessibilityservice.AccessibilityService
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityWindowInfo
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicReference
 
@@ -45,7 +46,11 @@ class ScreenContextService : AccessibilityService() {
     data class ScreenState(val packageName: String, val fingerprint: String, val summary: String)
 
     private fun readState(ownPackage: String): ScreenState? {
-        val root = rootInActiveWindow ?: return null
+        val window = windows.firstOrNull { it.isActive && it.root?.packageName?.toString() != ownPackage }
+            ?: windows.firstOrNull { it.isFocused && it.root?.packageName?.toString() != ownPackage }
+            ?: windows.firstOrNull { it.root?.packageName?.toString() != ownPackage }
+            ?: return null
+        val root = window.root ?: return null
         try {
             val packageName = root.packageName?.toString().orEmpty()
             if (packageName.isBlank() || packageName == ownPackage) return null
