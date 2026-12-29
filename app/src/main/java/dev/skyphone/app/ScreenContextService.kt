@@ -8,6 +8,7 @@ import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -30,6 +31,7 @@ class ScreenContextService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val eventPackage = event?.packageName?.toString().orEmpty()
         val stateChanged = event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        if (stateChanged) Log.d(TAG, "state pkg=$eventPackage targetable=${isTargetablePackage(eventPackage)} id=${System.identityHashCode(this)}")
         if (stateChanged && isTargetablePackage(eventPackage)) {
             lastOtherPackage = eventPackage
             cachedClickables = emptyList()
@@ -65,9 +67,11 @@ class ScreenContextService : AccessibilityService() {
 
     override fun onServiceConnected() {
         instance.set(this)
+        Log.d(TAG, "service connected id=${System.identityHashCode(this)}")
     }
 
     override fun onDestroy() {
+        Log.d(TAG, "service destroyed id=${System.identityHashCode(this)}")
         removeOverlay()
         instance.compareAndSet(this, null)
         super.onDestroy()
@@ -81,19 +85,23 @@ class ScreenContextService : AccessibilityService() {
         val now = System.currentTimeMillis()
         if (!force && now - lastTargetCacheRefreshAt < 500L) return
         val windows = windows
+        var seen = 0
         for (window in windows) {
             if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
             val root = window.root ?: continue
+            seen++
             val pkg = root.packageName?.toString().orEmpty()
             if (pkg == targetPackage) {
                 cachedClickables = readClickableTargetsFrom(root, pkg)
                 cachedEditables = readEditableTargetsFrom(root, pkg)
                 lastTargetCacheRefreshAt = now
+                Log.d(TAG, "cache $pkg click=${cachedClickables.size} edit=${cachedEditables.size}")
                 root.recycle()
                 return
             }
             root.recycle()
         }
+        Log.d(TAG, "cache miss target=$targetPackage appWindows=$seen")
     }
 
     private fun showActionOverlay(ownPackage: String, preview: String, action: OverlayAction): Boolean {
@@ -143,17 +151,18 @@ class ScreenContextService : AccessibilityService() {
         confirm.setOnClickListener {
             confirm.isEnabled = false
             val result = when (action) {
-                is OverlayAction.Click -> if (performTargetClick(ownPackage, action.fingerprint)) {
+                is OverlayAction.Click -> if (performTargetClick(ownPackage, action.fingerprint, action.label, action.bounds)) {
                     "Tap performed"
                 } else {
                     "Target changed or click failed; no action performed"
                 }
-                is OverlayAction.SetText -> if (performSetText(ownPackage, action.fingerprint, action.value)) {
+                is OverlayAction.SetText -> if (performSetText(ownPackage, action.fingerprint, action.label, action.bounds, action.value)) {
                     "Text set"
                 } else {
                     "Field changed or action failed; no text set"
                 }
             }
+            Log.d(TAG, "confirm action=$action result=$result")
             previewView.text = "$preview\n$result"
             confirm.visibility = View.GONE
             cancel.text = "Close"
@@ -186,6 +195,7 @@ class ScreenContextService : AccessibilityService() {
     }
 
     companion object {
+        private const val TAG = "SkyPhoneAccess"
         private const val SYSTEM_UI_PACKAGE = "com.android.systemui"
         private val instance = AtomicReference<ScreenContextService?>()
 
@@ -200,25 +210,31 @@ class ScreenContextService : AccessibilityService() {
 
         fun clickableTargets(ownPackage: String): List<ClickTarget> = inspectClickableTargets(ownPackage)?.targets.orEmpty()
 
-        fun inspectClickableTargets(ownPackage: String): ClickInspection? = instance.get()?.let { service ->
-            val liveRoot = service.activeOtherRoot(ownPackage)
-            if (liveRoot != null) {
-                try {
-                    val pkg = liveRoot.packageName?.toString().orEmpty()
-                    val live = service.readClickableTargetsFrom(liveRoot, pkg)
-                    service.cachedClickables = live
-                    ClickInspection(pkg, live, fromCache = false)
-                } finally {
-                    liveRoot.recycle()
+        fun inspectClickableTargets(ownPackage: String): ClickInspection? {
+            val service = instance.get()
+            Log.d(TAG, "inspect requested service=${service != null}")
+            if (service == null) return null
+            return service.let { svc ->
+                val liveRoot = svc.activeOtherRoot(ownPackage)
+                Log.d(TAG, "inspect live=${liveRoot != null} cached=${svc.cachedClickables.size} last=${svc.lastOtherPackage} id=${System.identityHashCode(svc)}")
+                if (liveRoot != null) {
+                    try {
+                        val pkg = liveRoot.packageName?.toString().orEmpty()
+                        val live = svc.readClickableTargetsFrom(liveRoot, pkg)
+                        svc.cachedClickables = live
+                        ClickInspection(pkg, live, fromCache = false)
+                    } finally {
+                        liveRoot.recycle()
+                    }
+                } else {
+                    val cached = svc.cachedClickables
+                    cached.takeIf { it.isNotEmpty() }?.let { ClickInspection(it.first().packageName, it, fromCache = true) }
                 }
-            } else {
-                val cached = service.cachedClickables
-                cached.takeIf { it.isNotEmpty() }?.let { ClickInspection(it.first().packageName, it, fromCache = true) }
             }
         }
 
-        fun clickTarget(ownPackage: String, fingerprint: String): Boolean =
-            instance.get()?.performTargetClick(ownPackage, fingerprint) ?: false
+        fun clickTarget(ownPackage: String, fingerprint: String, label: String = "", bounds: String = ""): Boolean =
+            instance.get()?.performTargetClick(ownPackage, fingerprint, label, bounds) ?: false
 
         fun editableTargets(ownPackage: String): List<EditableTarget> = inspectEditableTargets(ownPackage)?.targets.orEmpty()
 
@@ -244,8 +260,8 @@ class ScreenContextService : AccessibilityService() {
             try { root.packageName?.toString() } finally { root.recycle() }
         }
 
-        fun setTargetText(ownPackage: String, fingerprint: String, value: String): Boolean =
-            instance.get()?.performSetText(ownPackage, fingerprint, value) ?: false
+        fun setTargetText(ownPackage: String, fingerprint: String, value: String, label: String = "", bounds: String = ""): Boolean =
+            instance.get()?.performSetText(ownPackage, fingerprint, label, bounds, value) ?: false
 
         fun showActionPanel(ownPackage: String, preview: String, action: OverlayAction): Boolean =
             instance.get()?.showActionOverlay(ownPackage, preview, action) ?: false
@@ -257,8 +273,8 @@ class ScreenContextService : AccessibilityService() {
     }
 
     sealed interface OverlayAction {
-        data class Click(val fingerprint: String) : OverlayAction
-        data class SetText(val fingerprint: String, val value: String) : OverlayAction
+        data class Click(val fingerprint: String, val label: String, val bounds: String) : OverlayAction
+        data class SetText(val fingerprint: String, val label: String, val bounds: String, val value: String) : OverlayAction
     }
 
     data class ClickTarget(val packageName: String, val fingerprint: String, val label: String, val bounds: String)
@@ -305,7 +321,7 @@ class ScreenContextService : AccessibilityService() {
         val targets = mutableListOf<ClickTarget>()
         fun visit(node: AccessibilityNodeInfo, depth: Int) {
             if (depth > 20 || targets.size >= 60) return
-            val label = node.text?.toString().orEmpty().ifBlank { node.contentDescription?.toString().orEmpty() }
+            val label = clickableLabel(node)
             if (node.isVisibleToUser && node.isClickable && label.isNotBlank() && !node.isPassword) {
                 val bounds = Rect().also(node::getBoundsInScreen)
                 targets += ClickTarget(packageName, fingerprint(packageName, label, bounds), label.take(100),
@@ -320,24 +336,93 @@ class ScreenContextService : AccessibilityService() {
         return targets.distinctBy { it.fingerprint }
     }
 
-    private fun performTargetClick(ownPackage: String, fingerprint: String): Boolean {
-        val root = activeOtherRoot(ownPackage) ?: return false
-        val packageName = root.packageName?.toString().orEmpty()
-        var clicked = false
-        fun visit(node: AccessibilityNodeInfo, depth: Int) {
-            if (clicked || depth > 20) return
-            val label = node.text?.toString().orEmpty().ifBlank { node.contentDescription?.toString().orEmpty() }
-            val bounds = Rect().also(node::getBoundsInScreen)
-            if (node.isVisibleToUser && node.isClickable && label.isNotBlank() && !node.isPassword &&
-                fingerprint(packageName, label, bounds) == fingerprint
-            ) clicked = node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            if (!clicked) for (i in 0 until node.childCount) node.getChild(i)?.let { child ->
-                visit(child, depth + 1)
-                child.recycle()
-            }
+    private fun clickableLabel(node: AccessibilityNodeInfo): String =
+        node.text?.toString().orEmpty().ifBlank { node.contentDescription?.toString().orEmpty() }
+
+    private fun editableLabel(node: AccessibilityNodeInfo): String =
+        node.hintText?.toString().orEmpty().ifBlank { node.text?.toString().orEmpty() }.ifBlank { "Editable field" }
+
+    private fun parseBounds(text: String): Rect? {
+        val parts = text.split('–', '-', ',')
+        if (parts.size != 4) return null
+        val values = parts.map { it.trim().toIntOrNull() ?: return null }
+        return Rect(values[0], values[1], values[2], values[3])
+    }
+
+    private fun boundsDistance(a: Rect, b: Rect): Int =
+        kotlin.math.abs(a.left - b.left) + kotlin.math.abs(a.top - b.top) +
+            kotlin.math.abs(a.right - b.right) + kotlin.math.abs(a.bottom - b.bottom)
+
+    private fun performTargetClick(ownPackage: String, fingerprint: String, label: String, boundsText: String): Boolean {
+        val root = activeOtherRoot(ownPackage)
+        if (root == null) {
+            Log.d(TAG, "click no target window")
+            return false
         }
-        try { visit(root, 0) } finally { root.recycle() }
-        return clicked
+        val packageName = root.packageName?.toString().orEmpty()
+        try {
+            var clicked = false
+            var candidates = 0
+            fun visit(node: AccessibilityNodeInfo, depth: Int, mode: Int, targetBounds: Rect? = null) {
+                if (clicked || depth > 20) return
+                val nodeLabel = clickableLabel(node)
+                val bounds = Rect().also(node::getBoundsInScreen)
+                val clickable = node.isVisibleToUser && node.isClickable && nodeLabel.isNotBlank() && !node.isPassword
+                if (clickable) {
+                    candidates++
+                    val matches = when (mode) {
+                        0 -> fingerprint(packageName, nodeLabel, bounds) == fingerprint
+                        1 -> nodeLabel == label
+                        else -> nodeLabel == label && bounds == targetBounds
+                    }
+                    if (matches) {
+                        clicked = node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                        Log.d(TAG, "click match mode=$mode pkg=$packageName label='${nodeLabel.take(60)}' bounds=$bounds result=$clicked")
+                    }
+                }
+                if (!clicked) for (i in 0 until node.childCount) node.getChild(i)?.let { child ->
+                    visit(child, depth + 1, mode, targetBounds)
+                    child.recycle()
+                }
+            }
+            visit(root, 0, mode = 0)
+            if (clicked) {
+                Log.d(TAG, "click done pkg=$packageName mode=0 candidates=$candidates clicked=true")
+                return true
+            }
+            val expected = parseBounds(boundsText)
+            var bestDistance = Int.MAX_VALUE
+            var bestBounds: Rect? = null
+            fun findBest(node: AccessibilityNodeInfo, depth: Int) {
+                if (depth > 20) return
+                val nodeLabel = clickableLabel(node)
+                if (node.isVisibleToUser && node.isClickable && nodeLabel == label && !node.isPassword) {
+                    val b = Rect().also(node::getBoundsInScreen)
+                    val d = if (expected != null) boundsDistance(b, expected) else 0
+                    if (d < bestDistance) {
+                        bestDistance = d
+                        bestBounds = Rect(b)
+                    }
+                }
+                for (i in 0 until node.childCount) node.getChild(i)?.let { child ->
+                    findBest(child, depth + 1)
+                    child.recycle()
+                }
+            }
+            findBest(root, 0)
+            val targetBounds = bestBounds
+            if (targetBounds == null) {
+                Log.d(TAG, "click done pkg=$packageName mode=1 labelMatches=0 clicked=false")
+                return false
+            }
+            Log.d(TAG, "click fallback label='${label.take(60)}' bestDistance=$bestDistance target=$targetBounds expected=$expected")
+            candidates = 0
+            visit(root, 0, mode = 2, targetBounds = targetBounds)
+            Log.d(TAG, "click done pkg=$packageName mode=2 candidates=$candidates clicked=$clicked")
+            return clicked
+        } finally {
+            root.recycle()
+        }
     }
 
     private fun readEditableTargetsFrom(root: AccessibilityNodeInfo, packageName: String): List<EditableTarget> {
@@ -345,7 +430,7 @@ class ScreenContextService : AccessibilityService() {
         fun visit(node: AccessibilityNodeInfo, depth: Int) {
             if (depth > 20 || targets.size >= 30) return
             if (node.isVisibleToUser && node.isEditable) {
-                val label = node.hintText?.toString().orEmpty().ifBlank { node.text?.toString().orEmpty() }.ifBlank { "Editable field" }
+                val label = editableLabel(node)
                 val bounds = Rect().also(node::getBoundsInScreen)
                 targets += EditableTarget(packageName, fingerprint(packageName, label, bounds), label.take(100),
                     "${bounds.left},${bounds.top}–${bounds.right},${bounds.bottom}", node.isPassword)
@@ -356,24 +441,56 @@ class ScreenContextService : AccessibilityService() {
         return targets.distinctBy { it.fingerprint }
     }
 
-    private fun performSetText(ownPackage: String, fingerprint: String, value: String): Boolean {
+    private fun performSetText(ownPackage: String, fingerprint: String, label: String, boundsText: String, value: String): Boolean {
         val root = activeOtherRoot(ownPackage) ?: return false
         val packageName = root.packageName?.toString().orEmpty()
-        var changed = false
-        fun visit(node: AccessibilityNodeInfo, depth: Int) {
-            if (changed || depth > 20) return
-            if (node.isVisibleToUser && node.isEditable && !node.isPassword) {
-                val label = node.hintText?.toString().orEmpty().ifBlank { node.text?.toString().orEmpty() }.ifBlank { "Editable field" }
-                val bounds = Rect().also(node::getBoundsInScreen)
-                if (fingerprint(packageName, label, bounds) == fingerprint) {
-                    val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value) }
-                    changed = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value) }
+        try {
+            var changed = false
+            fun visit(node: AccessibilityNodeInfo, depth: Int, mode: Int, targetBounds: Rect? = null) {
+                if (changed || depth > 20) return
+                if (node.isVisibleToUser && node.isEditable && !node.isPassword) {
+                    val nodeLabel = editableLabel(node)
+                    val bounds = Rect().also(node::getBoundsInScreen)
+                    val matches = when (mode) {
+                        0 -> fingerprint(packageName, nodeLabel, bounds) == fingerprint
+                        1 -> nodeLabel == label
+                        else -> nodeLabel == label && bounds == targetBounds
+                    }
+                    if (matches) changed = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                }
+                if (!changed) for (i in 0 until node.childCount) node.getChild(i)?.let { child ->
+                    visit(child, depth + 1, mode, targetBounds)
+                    child.recycle()
                 }
             }
-            if (!changed) for (i in 0 until node.childCount) node.getChild(i)?.let { child -> visit(child, depth + 1); child.recycle() }
+            visit(root, 0, mode = 0)
+            if (changed) return true
+            val expected = parseBounds(boundsText)
+            var bestDistance = Int.MAX_VALUE
+            var bestBounds: Rect? = null
+            fun findBest(node: AccessibilityNodeInfo, depth: Int) {
+                if (depth > 20) return
+                if (node.isVisibleToUser && node.isEditable && !node.isPassword && editableLabel(node) == label) {
+                    val b = Rect().also(node::getBoundsInScreen)
+                    val d = if (expected != null) boundsDistance(b, expected) else 0
+                    if (d < bestDistance) {
+                        bestDistance = d
+                        bestBounds = Rect(b)
+                    }
+                }
+                for (i in 0 until node.childCount) node.getChild(i)?.let { child ->
+                    findBest(child, depth + 1)
+                    child.recycle()
+                }
+            }
+            findBest(root, 0)
+            val targetBounds = bestBounds ?: return false
+            visit(root, 0, mode = 2, targetBounds = targetBounds)
+            return changed
+        } finally {
+            root.recycle()
         }
-        try { visit(root, 0) } finally { root.recycle() }
-        return changed
     }
 
     private fun fingerprint(packageName: String, label: String, bounds: Rect): String =

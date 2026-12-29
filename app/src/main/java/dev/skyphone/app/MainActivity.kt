@@ -279,7 +279,7 @@ private fun SkyPhoneChat() {
                 Button(onClick = {
                     val shown = showOverlayPanel(
                         "Tap '${target.label}' in ${target.packageName} at ${target.bounds}",
-                        ScreenContextService.OverlayAction.Click(target.fingerprint),
+                        ScreenContextService.OverlayAction.Click(target.fingerprint, target.label, target.bounds),
                     )
                     if (shown) {
                         actionStatus = "Overlay panel shown on target app"
@@ -293,7 +293,7 @@ private fun SkyPhoneChat() {
                 if (!pendingClickFromCache) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = {
-                            val clicked = ScreenContextService.clickTarget(context.packageName, target.fingerprint)
+                            val clicked = ScreenContextService.clickTarget(context.packageName, target.fingerprint, target.label, target.bounds)
                             actionStatus = if (clicked) "Tap performed" else "Target changed or click failed; no action performed"
                             pendingClick = null
                             clickTargets = emptyList()
@@ -336,7 +336,7 @@ private fun SkyPhoneChat() {
                     Button(onClick = {
                         val shown = showOverlayPanel(
                             "Set text in ${target.packageName} field '${target.label}' to '${textToSet.take(40)}'",
-                            ScreenContextService.OverlayAction.SetText(target.fingerprint, textToSet),
+                            ScreenContextService.OverlayAction.SetText(target.fingerprint, target.label, target.bounds, textToSet),
                         )
                         if (shown) {
                             actionStatus = "Overlay panel shown on target app"
@@ -349,7 +349,7 @@ private fun SkyPhoneChat() {
                     }, enabled = textToSet.isNotEmpty()) { Text("Show overlay panel") }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = {
-                            val changed = ScreenContextService.setTargetText(context.packageName, target.fingerprint, textToSet)
+                            val changed = ScreenContextService.setTargetText(context.packageName, target.fingerprint, textToSet, target.label, target.bounds)
                             actionStatus = if (changed) "Text set" else "Field changed or action failed; no text set"
                             pendingEdit = null
                             editableTargets = emptyList()
