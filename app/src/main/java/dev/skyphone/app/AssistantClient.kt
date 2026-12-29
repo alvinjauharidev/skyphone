@@ -2,14 +2,19 @@ package dev.skyphone.app
 
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 class AssistantClient(private val store: SecureProviderStore) {
     fun listModels(kind: ProviderKind, baseUrl: String, apiKey: String): List<AvailableModel> {
         require(apiKey.isNotBlank()) { "Enter an API key first" }
         val endpoint = when (kind) {
-            ProviderKind.GEMINI -> "https://generativelanguage.googleapis.com/v1beta/models?key=$apiKey"
+            ProviderKind.GEMINI -> "https://generativelanguage.googleapis.com/v1beta/models?key=${URLEncoder.encode(apiKey, "UTF-8")}"
             ProviderKind.OPENROUTER -> "https://openrouter.ai/api/v1/models"
             ProviderKind.OPENAI_COMPATIBLE -> {
                 val base = baseUrl.trimEnd('/')
@@ -49,7 +54,7 @@ class AssistantClient(private val store: SecureProviderStore) {
         }
     }
 
-    fun answer(prompt: String): String {
+    suspend fun answer(prompt: String, onChunk: suspend (String) -> Unit): String = withContext(Dispatchers.IO) {
         val config = store.load()
         val key = store.apiKey()?.takeIf(String::isNotBlank)
             ?: error("Add an API key in provider settings first")
@@ -58,7 +63,7 @@ class AssistantClient(private val store: SecureProviderStore) {
         val endpoint = when (config.kind) {
             ProviderKind.GEMINI -> {
                 val model = config.model
-                "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$key"
+                "https://generativelanguage.googleapis.com/v1beta/models/${URLEncoder.encode(model, "UTF-8")}:streamGenerateContent?alt=sse&key=${URLEncoder.encode(key, "UTF-8")}"
             }
             ProviderKind.OPENROUTER -> "https://openrouter.ai/api/v1/chat/completions"
             ProviderKind.OPENAI_COMPATIBLE -> {
@@ -74,6 +79,7 @@ class AssistantClient(private val store: SecureProviderStore) {
             else -> JSONObject()
                 .put("model", config.model)
                 .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
+                .put("stream", true)
                 .toString()
         }
         val connection = URL(endpoint).openConnection() as HttpURLConnection
@@ -86,16 +92,34 @@ class AssistantClient(private val store: SecureProviderStore) {
             if (config.kind != ProviderKind.GEMINI) connection.setRequestProperty("Authorization", "Bearer $key")
             connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             val status = connection.responseCode
-            val response = (if (status in 200..299) connection.inputStream else connection.errorStream)
-                ?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (status !in 200..299) error("Provider request failed (HTTP $status)")
-            val json = JSONObject(response)
-            return when (config.kind) {
-                ProviderKind.GEMINI -> json.getJSONArray("candidates").getJSONObject(0)
-                    .getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text")
-                else -> json.getJSONArray("choices").getJSONObject(0)
-                    .getJSONObject("message").getString("content")
+            if (status !in 200..299) {
+                val safeMessage = connection.errorStream?.bufferedReader()?.use { it.readText() }
+                    ?.take(500).orEmpty()
+                error("Provider request failed (HTTP $status)${safeMessage.takeIf(String::isNotBlank)?.let { ": $it" }.orEmpty()}")
             }
+            val answer = StringBuilder()
+            connection.inputStream.bufferedReader().use { reader ->
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val line = reader.readLine() ?: break
+                    if (!line.startsWith("data:")) continue
+                    val data = line.removePrefix("data:").trim()
+                    if (data.isEmpty() || data == "[DONE]") continue
+                    val json = runCatching { JSONObject(data) }.getOrNull() ?: continue
+                    val chunk = when (config.kind) {
+                        ProviderKind.GEMINI -> json.optJSONArray("candidates")?.optJSONObject(0)
+                            ?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)?.optString("text").orEmpty()
+                        else -> json.optJSONArray("choices")?.optJSONObject(0)
+                            ?.optJSONObject("delta")?.optString("content").orEmpty()
+                    }
+                    if (chunk.isNotEmpty()) {
+                        answer.append(chunk)
+                        withContext(Dispatchers.Main) { onChunk(chunk) }
+                    }
+                }
+            }
+            check(answer.isNotEmpty()) { "Provider returned an empty response" }
+            answer.toString()
         } finally {
             connection.disconnect()
         }

@@ -25,11 +25,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -42,9 +41,14 @@ class MainActivity : ComponentActivity() {
 private fun SkyPhoneChat() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val messages = remember { mutableStateListOf<String>() }
+    val history = remember { ChatHistoryStore(context.applicationContext) }
+    val messages = remember { mutableStateListOf<ChatMessage>() }
     var input by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var activeJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    LaunchedEffect(Unit) { messages.addAll(history.load()) }
+
+    fun persist() = history.save(messages)
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
@@ -57,7 +61,12 @@ private fun SkyPhoneChat() {
                 Text("Provider settings")
             }
             LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(messages) { message -> Text(message, modifier = Modifier.fillMaxWidth().padding(8.dp)) }
+                items(messages) { message ->
+                    Text(
+                        (if (message.role == "user") "You: " else "SkyPhone: ") + message.text,
+                        modifier = Modifier.fillMaxWidth().padding(8.dp),
+                    )
+                }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
@@ -69,18 +78,33 @@ private fun SkyPhoneChat() {
                 )
                 Button(onClick = {
                     input.trim().takeIf(String::isNotEmpty)?.let { prompt ->
-                        messages += "You: $prompt"
+                        messages += ChatMessage(role = "user", text = prompt)
+                        persist()
                         input = ""
                         busy = true
-                        scope.launch {
-                            val result = withContext(Dispatchers.IO) {
-                                runCatching { AssistantClient(SecureProviderStore(context.applicationContext)).answer(prompt) }
+                        activeJob = scope.launch {
+                            val answerIndex = messages.size
+                            messages += ChatMessage(role = "assistant", text = "")
+                            persist()
+                            val result = runCatching {
+                                AssistantClient(SecureProviderStore(context.applicationContext)).answer(prompt) { chunk ->
+                                    messages[answerIndex] = messages[answerIndex].copy(text = messages[answerIndex].text + chunk)
+                                    persist()
+                                }
                             }
-                            messages += result.fold({ "SkyPhone: $it" }, { "SkyPhone error: ${it.message ?: "Request failed"}" })
+                            result.onFailure { failure ->
+                                messages[answerIndex] = messages[answerIndex].copy(
+                                    text = if (failure is kotlinx.coroutines.CancellationException) messages[answerIndex].text + " [stopped]"
+                                    else "Error: ${failure.message ?: "Request failed"}",
+                                )
+                                persist()
+                            }
                             busy = false
+                            activeJob = null
                         }
                     }
                 }, enabled = !busy) { Text(if (busy) "Working…" else "Send") }
+                if (busy) Button(onClick = { activeJob?.cancel(); busy = false }) { Text("Stop") }
             }
         }
     }
