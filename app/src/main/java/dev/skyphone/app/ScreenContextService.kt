@@ -3,6 +3,7 @@ package dev.skyphone.app
 import android.accessibilityservice.AccessibilityService
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityWindowInfo
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicReference
 
@@ -53,7 +54,65 @@ class ScreenContextService : AccessibilityService() {
                 ?.takeUnless { it.lineSequence().firstOrNull()?.removePrefix("App: ") == ownPackage }
         }
 
+        fun clickableTargets(ownPackage: String): List<ClickTarget> = instance.get()?.readClickableTargets(ownPackage).orEmpty()
+
+        fun clickTarget(ownPackage: String, fingerprint: String): Boolean =
+            instance.get()?.performTargetClick(ownPackage, fingerprint) ?: false
+
     }
+
+    data class ClickTarget(val packageName: String, val fingerprint: String, val label: String)
+
+    private fun activeOtherRoot(ownPackage: String): AccessibilityNodeInfo? {
+        val allWindows = windows
+        val target = allWindows.firstOrNull { it.isActive && it.root?.packageName?.toString() != ownPackage }
+            ?: allWindows.firstOrNull { it.isFocused && it.root?.packageName?.toString() != ownPackage }
+            ?: allWindows.firstOrNull { it.root?.packageName?.toString() != ownPackage }
+            ?: return null
+        return target.root
+    }
+
+    private fun readClickableTargets(ownPackage: String): List<ClickTarget> {
+        val root = activeOtherRoot(ownPackage) ?: return emptyList()
+        val packageName = root.packageName?.toString().orEmpty()
+        val targets = mutableListOf<ClickTarget>()
+        fun visit(node: AccessibilityNodeInfo, depth: Int) {
+            if (depth > 20 || targets.size >= 60) return
+            val label = node.text?.toString().orEmpty().ifBlank { node.contentDescription?.toString().orEmpty() }
+            if (node.isVisibleToUser && node.isClickable && label.isNotBlank() && !node.isPassword) {
+                targets += ClickTarget(packageName, fingerprint(packageName, label), label.take(100))
+            }
+            for (i in 0 until node.childCount) node.getChild(i)?.let { child ->
+                visit(child, depth + 1)
+                child.recycle()
+            }
+        }
+        try { visit(root, 0) } finally { root.recycle() }
+        return targets.distinctBy { it.fingerprint }
+    }
+
+    private fun performTargetClick(ownPackage: String, fingerprint: String): Boolean {
+        val root = activeOtherRoot(ownPackage) ?: return false
+        val packageName = root.packageName?.toString().orEmpty()
+        var clicked = false
+        fun visit(node: AccessibilityNodeInfo, depth: Int) {
+            if (clicked || depth > 20) return
+            val label = node.text?.toString().orEmpty().ifBlank { node.contentDescription?.toString().orEmpty() }
+            if (node.isVisibleToUser && node.isClickable && label.isNotBlank() && !node.isPassword &&
+                fingerprint(packageName, label) == fingerprint
+            ) clicked = node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            if (!clicked) for (i in 0 until node.childCount) node.getChild(i)?.let { child ->
+                visit(child, depth + 1)
+                child.recycle()
+            }
+        }
+        try { visit(root, 0) } finally { root.recycle() }
+        return clicked
+    }
+
+    private fun fingerprint(packageName: String, label: String): String =
+        MessageDigest.getInstance("SHA-256").digest("$packageName|$label".toByteArray())
+            .take(12).joinToString("") { "%02x".format(it) }
 
     private fun readScreen(): String? {
         val root = rootInActiveWindow ?: return null

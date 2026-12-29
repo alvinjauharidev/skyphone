@@ -73,6 +73,8 @@ private fun SkyPhoneChat() {
     var appPackageInput by remember { mutableStateOf("") }
     var actionPreview by remember { mutableStateOf("") }
     var actionStatus by remember { mutableStateOf("") }
+    var clickTargets by remember { mutableStateOf(emptyList<ScreenContextService.ClickTarget>()) }
+    var pendingClick by remember { mutableStateOf<ScreenContextService.ClickTarget?>(null) }
     var askToOpen by remember { mutableStateOf(false) }
     val phonePolicy = remember { PhoneActionPolicy(context.applicationContext) }
     val recognizer = remember {
@@ -237,6 +239,30 @@ private fun SkyPhoneChat() {
                 }
             }
             if (actionStatus.isNotBlank()) Text(actionStatus, style = MaterialTheme.typography.bodySmall)
+            Button(onClick = {
+                clickTargets = ScreenContextService.clickableTargets(context.packageName)
+                actionStatus = if (clickTargets.isEmpty()) "No labeled clickable controls found on current app screen" else "Review target list; selecting an item only opens confirmation preview"
+            }) { Text("Inspect clickable controls") }
+            clickTargets.forEach { target ->
+                Button(onClick = {
+                    pendingClick = target
+                    actionPreview = "Tap '${target.label}' in ${target.packageName}"
+                    actionStatus = ""
+                }) { Text("Select: ${target.label}") }
+            }
+            pendingClick?.let { target ->
+                Text("Confirm tap: '${target.label}' in ${target.packageName}")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = {
+                        val clicked = ScreenContextService.clickTarget(context.packageName, target.fingerprint)
+                        actionStatus = if (clicked) "Tap performed" else "Target changed or click failed; no action performed"
+                        pendingClick = null
+                        clickTargets = emptyList()
+                        actionPreview = ""
+                    }) { Text("Confirm tap") }
+                    Button(onClick = { pendingClick = null; actionPreview = ""; actionStatus = "Tap cancelled" }) { Text("Cancel") }
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
                     voiceError = ""
