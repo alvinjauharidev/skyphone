@@ -7,7 +7,7 @@
 - Gate 3 voice: lulus baseline; Android STT/TTS, explicit controls.
 - Gate 4 screen context + phone actions: sebagian; on-demand context, open-app preview/confirm (device-verified manually on Samsung), accessibility tap preview/confirm. Input text blocked by window visibility; Back paused.
 - Gate 5 background/OEM: belum mulai.
-- Next exact: agree on small fix for editable-field inspection. Current full-screen SkyPhone hides target app window, so target nodes are unavailable while SkyPhone is foreground; options are cache editable targets during target-app Accessibility events or use an Accessibility overlay control panel. Do not enable text entry until target detection and confirmation are safe.
+- Next exact: manually test editable-field cache. Open Samsung Notes (dummy `TEST-123`), return to SkyPhone, press Inspect editable fields. If last-seen fields appear, review only; Confirm text entry remains disabled for cached targets because SkyPhone covers the target window. Next design after that: overlay control panel or another non-covering UI before enabling text entry.
 
 ## Core files
 - `app/src/main/java/dev/skyphone/app/MainActivity.kt` — Compose chat, voice, screen-context attachment, manual phone-action UI.
@@ -41,8 +41,7 @@
 
 ## Unresolved
 - Open app for Samsung Notes is manually verified in the UI (Notes opens normally); Notes package is `com.samsung.android.app.notes`.
-- Editable-field inspection still says `No target app window found` when SkyPhone is foreground. Root cause confirmed from Android behavior: `getWindows()` returns only visible/interactive windows, and full-screen SkyPhone hides Notes. ADB `uiautomator dump` while Notes was foreground showed its editor is an `android.widget.EditText`, so Notes itself exposes an editable node.
-- Possible next designs: cache editable targets while target app is foreground, or overlay a compact control panel using an Accessibility overlay. Need user confirmation before implementing.
+- Editable-field inspection now caches editable targets from Accessibility events while another app is foreground. When SkyPhone is foreground and the target window is unavailable, the UI can show last-seen fields as cache-only; Confirm text entry is disabled in cache-only mode. Not yet manually verified on device.
 - Accessibility service was observed disabled after some reinstalls/force-stops; re-enable in settings or via adb before device tests.
 - Back action paused after launcher was selected instead of intended target; keep paused.
 - `imgdebug/` is untracked local test material; do not add without request.

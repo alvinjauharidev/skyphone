@@ -13,11 +13,22 @@ class ScreenContextService : AccessibilityService() {
     @Volatile private var lastOtherAppSnapshot: String? = null
     @Volatile private var lastOtherAppSnapshotAt = 0L
     @Volatile private var lastOtherPackage: String? = null
+    @Volatile private var cachedEditables: List<EditableTarget> = emptyList()
+    @Volatile private var lastEditableRefreshAt = 0L
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val eventPackage = event?.packageName?.toString().orEmpty()
-        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && isTargetablePackage(eventPackage)) {
+        val stateChanged = event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        if (stateChanged && isTargetablePackage(eventPackage)) {
             lastOtherPackage = eventPackage
+            cachedEditables = emptyList()
+        }
+        if (stateChanged && isTargetablePackage(eventPackage)) {
+            refreshEditableCache(eventPackage, force = true)
+        } else if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
+            eventPackage == lastOtherPackage && isTargetablePackage(eventPackage)
+        ) {
+            refreshEditableCache(eventPackage, force = false)
         }
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
             event?.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
@@ -53,6 +64,24 @@ class ScreenContextService : AccessibilityService() {
         packageName.isNotBlank() && packageName != this.packageName && packageName != SYSTEM_UI_PACKAGE &&
             runCatching { packageManager.getLaunchIntentForPackage(packageName) != null }.getOrDefault(false)
 
+    private fun refreshEditableCache(targetPackage: String, force: Boolean) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastEditableRefreshAt < 500L) return
+        val windows = windows
+        for (window in windows) {
+            if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+            val root = window.root ?: continue
+            val pkg = root.packageName?.toString().orEmpty()
+            if (pkg == targetPackage) {
+                cachedEditables = readEditableTargetsFrom(root, pkg)
+                lastEditableRefreshAt = now
+                root.recycle()
+                return
+            }
+            root.recycle()
+        }
+    }
+
     companion object {
         private const val SYSTEM_UI_PACKAGE = "com.android.systemui"
         private val instance = AtomicReference<ScreenContextService?>()
@@ -71,7 +100,24 @@ class ScreenContextService : AccessibilityService() {
         fun clickTarget(ownPackage: String, fingerprint: String): Boolean =
             instance.get()?.performTargetClick(ownPackage, fingerprint) ?: false
 
-        fun editableTargets(ownPackage: String): List<EditableTarget> = instance.get()?.readEditableTargets(ownPackage).orEmpty()
+        fun editableTargets(ownPackage: String): List<EditableTarget> = inspectEditableTargets(ownPackage)?.targets.orEmpty()
+
+        fun inspectEditableTargets(ownPackage: String): EditableInspection? = instance.get()?.let { service ->
+            val liveRoot = service.activeOtherRoot(ownPackage)
+            if (liveRoot != null) {
+                try {
+                    val pkg = liveRoot.packageName?.toString().orEmpty()
+                    val live = service.readEditableTargetsFrom(liveRoot, pkg)
+                    service.cachedEditables = live
+                    EditableInspection(pkg, live, fromCache = false)
+                } finally {
+                    liveRoot.recycle()
+                }
+            } else {
+                val cached = service.cachedEditables.filterNot { it.password }
+                cached.takeIf { it.isNotEmpty() }?.let { EditableInspection(it.first().packageName, it, fromCache = true) }
+            }
+        }
 
         fun currentTargetPackage(ownPackage: String): String? = instance.get()?.let { service ->
             val root = service.activeOtherRoot(ownPackage) ?: return@let null
@@ -85,6 +131,7 @@ class ScreenContextService : AccessibilityService() {
 
     data class ClickTarget(val packageName: String, val fingerprint: String, val label: String, val bounds: String)
     data class EditableTarget(val packageName: String, val fingerprint: String, val label: String, val bounds: String, val password: Boolean)
+    data class EditableInspection(val packageName: String, val targets: List<EditableTarget>, val fromCache: Boolean)
 
     private fun activeOtherRoot(ownPackage: String): AccessibilityNodeInfo? {
         val allWindows = windows
@@ -152,9 +199,7 @@ class ScreenContextService : AccessibilityService() {
         return clicked
     }
 
-    private fun readEditableTargets(ownPackage: String): List<EditableTarget> {
-        val root = activeOtherRoot(ownPackage) ?: return emptyList()
-        val packageName = root.packageName?.toString().orEmpty()
+    private fun readEditableTargetsFrom(root: AccessibilityNodeInfo, packageName: String): List<EditableTarget> {
         val targets = mutableListOf<EditableTarget>()
         fun visit(node: AccessibilityNodeInfo, depth: Int) {
             if (depth > 20 || targets.size >= 30) return
@@ -166,7 +211,7 @@ class ScreenContextService : AccessibilityService() {
             }
             for (i in 0 until node.childCount) node.getChild(i)?.let { child -> visit(child, depth + 1); child.recycle() }
         }
-        try { visit(root, 0) } finally { root.recycle() }
+        visit(root, 0)
         return targets.distinctBy { it.fingerprint }
     }
 
