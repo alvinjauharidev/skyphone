@@ -24,6 +24,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
@@ -210,32 +214,42 @@ private fun SkyPhoneChat() {
                     }
                 }, enabled = ttsReady) { Text("Speak") }
             }
-            Button(
-                onClick = {
-                    val manager = context.getSystemService(AccessibilityManager::class.java)
-                    val enabled = manager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
-                        .any { it.resolveInfo.serviceInfo.name == ScreenContextService::class.java.name }
-                    if (enabled) {
-                        screenContextStatus = "SkyPhone hidden; switch to target app now"
-                        (context as? ComponentActivity)?.moveTaskToBack(true)
-                        Handler(Looper.getMainLooper()).postDelayed({
-                            val captured = ScreenContextService.snapshotOtherApp(context.packageName).orEmpty()
-                            screenContext = captured
-                            screenContextStatus = if (captured.isBlank()) {
-                                "No other-app content captured. Open target app, return, and try again."
-                            } else {
-                                "Review preview, then Send to include this snapshot"
-                            }
-                        }, 1_500L)
-                    } else screenContextStatus = "Enable SkyPhone screen context in Accessibility settings first"
-                },
-                enabled = !busy,
-            ) { Text(if (screenContext.isBlank()) "Capture other app screen" else "Refresh other app screen") }
-            if (screenContextStatus.isNotBlank()) Text(screenContextStatus, style = MaterialTheme.typography.bodySmall)
-            if (screenContext.isNotBlank()) {
-                Text(screenContext, modifier = Modifier.fillMaxWidth().padding(8.dp), style = MaterialTheme.typography.bodySmall)
-                Button(onClick = { screenContext = ""; screenContextStatus = "Screen context removed from draft" }) {
-                    Text("Remove screen context")
+            Column(
+                modifier = Modifier.fillMaxWidth().weight(0.8f).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    onClick = {
+                        val manager = context.getSystemService(AccessibilityManager::class.java)
+                        val enabled = manager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+                            .any { it.resolveInfo.serviceInfo.name == ScreenContextService::class.java.name }
+                        if (enabled) {
+                            screenContextStatus = "SkyPhone hidden; switch to target app now"
+                            (context as? ComponentActivity)?.moveTaskToBack(true)
+                            Handler(Looper.getMainLooper()).postDelayed({
+                                val captured = ScreenContextService.snapshotOtherApp(context.packageName).orEmpty()
+                                screenContext = captured
+                                screenContextStatus = if (captured.isBlank()) {
+                                    "No other-app content captured. Open target app, return, and try again."
+                                } else {
+                                    "Review preview, then Send to include this snapshot"
+                                }
+                            }, 1_500L)
+                        } else screenContextStatus = "Enable SkyPhone screen context in Accessibility settings first"
+                    },
+                    enabled = !busy,
+                ) { Text(if (screenContext.isBlank()) "Capture other app screen" else "Refresh other app screen") }
+                if (screenContextStatus.isNotBlank()) Text(screenContextStatus, style = MaterialTheme.typography.bodySmall)
+                if (screenContext.isNotBlank()) {
+                    Text(
+                        screenContext,
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState())
+                            .horizontalScroll(rememberScrollState()).padding(8.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Button(onClick = { screenContext = ""; screenContextStatus = "Screen context removed from draft" }) {
+                        Text("Remove screen context")
+                    }
                 }
             }
         }
