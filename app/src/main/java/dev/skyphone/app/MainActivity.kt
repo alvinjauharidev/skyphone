@@ -77,6 +77,7 @@ private fun SkyPhoneChat() {
     var actionStatus by remember { mutableStateOf("") }
     var askToOpen by remember { mutableStateOf(false) }
     var askBack by remember { mutableStateOf(false) }
+    var backTarget by remember { mutableStateOf<ScreenContextService.ScreenState?>(null) }
     val phonePolicy = remember { PhoneActionPolicy(context.applicationContext) }
     val recognizer = remember {
         if (SpeechRecognizer.isRecognitionAvailable(context)) SpeechRecognizer.createSpeechRecognizer(context) else null
@@ -237,22 +238,33 @@ private fun SkyPhoneChat() {
             }
             if (actionStatus.isNotBlank()) Text(actionStatus, style = MaterialTheme.typography.bodySmall)
             Button(onClick = {
-                actionPreview = "Press Android Back in the app behind SkyPhone"
-                actionStatus = ""
-                askBack = true
+                val target = ScreenContextService.inspectTarget(context.packageName)
+                if (target == null) {
+                    actionStatus = "Could not inspect another app. Open a readable, non-sensitive screen first."
+                    actionPreview = ""
+                    askBack = false
+                } else {
+                    backTarget = target
+                    actionPreview = "Press Android Back in ${target.packageName}\nScreen fingerprint: ${target.fingerprint}\nVisible text stays hidden in this preview."
+                    actionStatus = ""
+                    askBack = true
+                }
             }) { Text("Preview Back") }
             if (askBack) {
-                Text("Back will dismiss the current screen in the app revealed when SkyPhone goes to background.")
+                Text("Confirm only if package and visible text match current target screen. Screen will be checked again before Back.")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = {
+                        val expected = backTarget
+                        val current = ScreenContextService.inspectTarget(context.packageName)
                         askBack = false
-                        actionStatus = "Returning to previous app; Back will run shortly"
-                        (context as? ComponentActivity)?.moveTaskToBack(true)
-                        Handler(Looper.getMainLooper()).postDelayed({
-                            actionStatus = if (ScreenContextService.pressBack()) "Back action performed" else "Back failed; check Accessibility service"
-                        }, 700L)
+                        if (expected == null || current == null || expected.packageName != current.packageName || expected.fingerprint != current.fingerprint) {
+                            actionStatus = "Screen changed; Back cancelled. Preview again on the target screen."
+                            actionPreview = ""
+                        } else {
+                            actionStatus = if (ScreenContextService.pressBack()) "Back action performed on ${current.packageName}" else "Back failed; check Accessibility service"
+                        }
                     }) { Text("Confirm Back") }
-                    Button(onClick = { askBack = false; actionPreview = ""; actionStatus = "Action cancelled" }) { Text("Cancel") }
+                    Button(onClick = { askBack = false; backTarget = null; actionPreview = ""; actionStatus = "Action cancelled" }) { Text("Cancel") }
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
