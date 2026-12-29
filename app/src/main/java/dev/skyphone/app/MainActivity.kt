@@ -141,6 +141,12 @@ private fun SkyPhoneChat() {
 
     fun persist() = history.save(messages)
 
+    fun showOverlayPanel(preview: String, action: ScreenContextService.OverlayAction): Boolean {
+        val shown = ScreenContextService.showActionPanel(context.packageName, preview, action)
+        if (shown) (context as? ComponentActivity)?.moveTaskToBack(true)
+        return shown
+    }
+
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
             modifier = Modifier.fillMaxSize().padding(20.dp),
@@ -262,6 +268,20 @@ private fun SkyPhoneChat() {
             }
             pendingClick?.let { target ->
                 Text("Confirm tap: '${target.label}' in ${target.packageName} at ${target.bounds}")
+                Button(onClick = {
+                    val shown = showOverlayPanel(
+                        "Tap '${target.label}' in ${target.packageName} at ${target.bounds}",
+                        ScreenContextService.OverlayAction.Click(target.fingerprint),
+                    )
+                    if (shown) {
+                        actionStatus = "Overlay panel shown on target app"
+                        pendingClick = null
+                        clickTargets = emptyList()
+                        actionPreview = ""
+                    } else {
+                        actionStatus = "Could not show overlay panel; Accessibility service may be off."
+                    }
+                }) { Text("Show overlay panel") }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = {
                         val clicked = ScreenContextService.clickTarget(context.packageName, target.fingerprint)
@@ -301,6 +321,20 @@ private fun SkyPhoneChat() {
                     }
                 } else {
                     Text("Confirm will replace field contents. Password fields are excluded; do not use for messages or sensitive data.")
+                    Button(onClick = {
+                        val shown = showOverlayPanel(
+                            "Set text in ${target.packageName} field '${target.label}' to '${textToSet.take(40)}'",
+                            ScreenContextService.OverlayAction.SetText(target.fingerprint, textToSet),
+                        )
+                        if (shown) {
+                            actionStatus = "Overlay panel shown on target app"
+                            pendingEdit = null
+                            editableTargets = emptyList()
+                            actionPreview = ""
+                        } else {
+                            actionStatus = "Could not show overlay panel; Accessibility service may be off."
+                        }
+                    }, enabled = textToSet.isNotEmpty()) { Text("Show overlay panel") }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = {
                             val changed = ScreenContextService.setTargetText(context.packageName, target.fingerprint, textToSet)

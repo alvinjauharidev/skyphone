@@ -3,9 +3,18 @@ package dev.skyphone.app
 import android.accessibilityservice.AccessibilityService
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityEvent
+import android.graphics.Color
+import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityWindowInfo
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicReference
 
@@ -15,6 +24,7 @@ class ScreenContextService : AccessibilityService() {
     @Volatile private var lastOtherPackage: String? = null
     @Volatile private var cachedEditables: List<EditableTarget> = emptyList()
     @Volatile private var lastEditableRefreshAt = 0L
+    private var overlayView: View? = null
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val eventPackage = event?.packageName?.toString().orEmpty()
@@ -56,6 +66,7 @@ class ScreenContextService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        removeOverlay()
         instance.compareAndSet(this, null)
         super.onDestroy()
     }
@@ -80,6 +91,95 @@ class ScreenContextService : AccessibilityService() {
             }
             root.recycle()
         }
+    }
+
+    private fun showActionOverlay(ownPackage: String, preview: String, action: OverlayAction): Boolean {
+        removeOverlay()
+        val manager = getSystemService(WindowManager::class.java) ?: return false
+        val density = resources.displayMetrics.density
+        fun px(value: Int) = (value * density).toInt()
+        val screenWidth = resources.displayMetrics.widthPixels
+        val panelWidth = minOf(screenWidth - px(24), px(420))
+
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(16), px(12), px(16), px(8))
+            background = GradientDrawable().apply {
+                setColor(Color.WHITE)
+                cornerRadius = px(14).toFloat()
+                setStroke(px(1), Color.LTGRAY)
+            }
+        }
+        val previewView = TextView(this).apply {
+            text = preview
+            setTextColor(Color.BLACK)
+            textSize = 14f
+            maxLines = 5
+            setPadding(0, 0, 0, px(4))
+        }
+        panel.addView(previewView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+        val buttons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+        }
+        val confirm = Button(this).apply {
+            text = "Confirm"
+            isAllCaps = false
+            textSize = 14f
+        }
+        val cancel = Button(this).apply {
+            text = "Cancel"
+            isAllCaps = false
+            textSize = 14f
+        }
+        buttons.addView(confirm, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        buttons.addView(cancel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        panel.addView(buttons, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+        confirm.setOnClickListener {
+            confirm.isEnabled = false
+            val result = when (action) {
+                is OverlayAction.Click -> if (performTargetClick(ownPackage, action.fingerprint)) {
+                    "Tap performed"
+                } else {
+                    "Target changed or click failed; no action performed"
+                }
+                is OverlayAction.SetText -> if (performSetText(ownPackage, action.fingerprint, action.value)) {
+                    "Text set"
+                } else {
+                    "Field changed or action failed; no text set"
+                }
+            }
+            previewView.text = "$preview\n$result"
+            confirm.visibility = View.GONE
+            cancel.text = "Close"
+        }
+        cancel.setOnClickListener { removeOverlay() }
+
+        val params = WindowManager.LayoutParams(
+            panelWidth,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            y = px(16)
+        }
+        return try {
+            manager.addView(panel, params)
+            overlayView = panel
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun removeOverlay() {
+        val view = overlayView ?: return
+        runCatching { getSystemService(WindowManager::class.java)?.removeView(view) }
+        overlayView = null
     }
 
     companion object {
@@ -127,6 +227,18 @@ class ScreenContextService : AccessibilityService() {
         fun setTargetText(ownPackage: String, fingerprint: String, value: String): Boolean =
             instance.get()?.performSetText(ownPackage, fingerprint, value) ?: false
 
+        fun showActionPanel(ownPackage: String, preview: String, action: OverlayAction): Boolean =
+            instance.get()?.showActionOverlay(ownPackage, preview, action) ?: false
+
+        fun dismissActionPanel() {
+            instance.get()?.removeOverlay()
+        }
+
+    }
+
+    sealed interface OverlayAction {
+        data class Click(val fingerprint: String) : OverlayAction
+        data class SetText(val fingerprint: String, val value: String) : OverlayAction
     }
 
     data class ClickTarget(val packageName: String, val fingerprint: String, val label: String, val bounds: String)
